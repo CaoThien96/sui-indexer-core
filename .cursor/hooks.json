@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "hooks": {
+    "beforeShellExecution": [
+      { "command": ".engineering/hooks/guard-shell.sh", "timeout": 30, "failClosed": true }
+    ],
+    "preToolUse": [
+      { "command": ".engineering/hooks/guard-shell.sh", "matcher": "Write|Delete", "timeout": 15, "failClosed": true }
+    ],
+    "subagentStart": [
+      { "command": ".engineering/hooks/guard-shell.sh", "timeout": 15, "failClosed": true }
+    ]
+  }
+}

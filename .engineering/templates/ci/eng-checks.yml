@@ -1,0 +1,17 @@
+# Copy to .github/workflows/eng-checks.yml (GitHub) or port to your CI.
+name: eng-checks
+on:
+  pull_request:
+  push:
+    branches-ignore: [main, master]
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      # Add your stack's setup step here (setup-node, setup-python, setup-go...).
+      - name: Project checks
+        env:
+          ENG_BASE: ${{ github.event.pull_request.base.sha || 'origin/main' }}
+        run: .engineering/check.sh --ci

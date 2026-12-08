@@ -1,0 +1,37 @@
+# engineering-team project config. Onboarded 2026-12-08 with kit 0.4.1.
+# Edit freely: re-running onboard keeps this file unless --force.
+name: sui-token-analytics
+path: /workspace/projects/sui-token-analytics
+stacks: unknown
+surface: library
+risk_tier: medium
+phase: greenfield          # the human sets "active" once the walking skeleton PR is merged
+subprojects: ""
+infra: ""
+commands:            # one command each, exit non-zero on failure. Empty = skipped.
+  lint: ""
+  typecheck: ""
+  test: ""
+  build: ""
+  dev: ""
+caps:
+  max_fix_rounds: 2           # fix rounds per task before a forced re-plan (round.sh counts)
+  max_replans: 1              # re-plans by eng-architect before ESCALATE to the human
+  max_fix_rounds_after_replan: 1
+  max_minutes: 90             # wall time per task before handing back
+  max_parallel_worktrees: 3
+  max_swarm_workers: 8
+gates:                        # human gates. Agents never pass them. HUMAN-ONLY FILE (guard-protected).
+  intent_approval: human      # agents commit code for a task only after eng-approve intent <slug>
+  spec_approval: false   # true: every spec needs eng-approve spec. Otherwise only risk classes or risk_tier high
+  branch_prefix: "eng/"       # task branches are eng/<slug>; the gates find the task from the branch
+  merge: human                # at autonomy L0 (default). Agents merge only when .engineering/autonomy.yaml on main says L1+ and the guard's checks pass
+  production_deploy: human    # always, at every autonomy level
+  publish: human
+watch:                        # read-only checks eng-release-ops runs after a merge (watch.sh). You write them.
+  window_minutes: 30
+  interval_minutes: 10
+  checks:                     # e.g. - "curl -fsS https://staging.example.com/health"
+models:
+  verifier: different-family  # use another model family than the builder when available
+  judge: different-family     # eval judge differs from every candidate
