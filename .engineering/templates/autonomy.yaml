@@ -1,6 +1,7 @@
-# Merge autonomy for this project. HUMAN ONLY: the guard blocks agents from writing this file,
-# and it reads the copy committed on main/master, never the working tree. Change it with
-# `eng-autonomy set L<n>` in your own terminal, then commit it on main yourself.
+# Merge autonomy and approval settings for this project. HUMAN ONLY: the guard blocks agents from
+# writing this file, and it reads the copies committed on main (local main and <remote>/main; the
+# stricter one wins), never the working tree. Change it with `eng-autonomy set L<n>` or by hand,
+# then get it onto main through your own PR (CODEOWNERS makes your review required).
 #
 # L0  a human merges every PR (default).
 # L1  agents may merge a PR when the guard can check all of: verifier PASS at the head SHA in the
@@ -17,6 +18,15 @@
 # `eng-autonomy set` again, which moves `since`.
 level: L0
 since: __SINCE__
+# Intent and spec approval (docs/GITHUB.md in the kit):
+#   A (default, always on): you merge a PR that holds only intent.md (or spec.md) into main on GitHub.
+#   C (always on): eng-approve intent|spec <slug> in your own terminal.
+#   B (off): you write "duyệt intent <slug>" in Grok Bot chat and the agent records it with
+#     .engineering/chat-approve.sh. It trusts the agent to report the chat truthfully, so it is weaker.
+#     Set chat_approval: enabled to allow it, only for projects up to chat_approval_max_risk_tier.
+chat_approval: disabled
+chat_approval_max_risk_tier: low
+approval_github_verify: false   # true: also confirm the merged file on GitHub with gh api (needs gh auth)
 l1_max_lines: 200
 l1_max_files: 10
 l2_max_lines: 600
@@ -27,9 +37,12 @@ l3_max_files: 60
 promote_l1_min_tasks: 10
 promote_l1_min_first_pass: 70
 promote_l1_max_incidents: 0
+promote_l1_max_revert_pct: 10   # reverted merges (runlog.sh revert) as % of merged
 promote_l2_min_tasks: 25
 promote_l2_min_first_pass: 80
 promote_l2_max_incidents: 0
+promote_l2_max_revert_pct: 5
 promote_l3_min_tasks: 50
 promote_l3_min_first_pass: 90
 promote_l3_max_incidents: 0
+promote_l3_max_revert_pct: 2

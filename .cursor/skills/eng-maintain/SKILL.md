@@ -26,4 +26,4 @@ Source: the Maintain stage of Anthropic's AI-native SDLC playbook, adapted.
 - The agent acts up to the production gate and never past it. No production credentials in agent sessions.
 - Every shipped fix adds an eval task for that incident class.
 - Dismissed findings tune the bands.
-- Triggers: a CI schedule, a monitoring webhook, or a Grok Bot routine that runs the detector and starts the watcher.
+- Triggers: a CI schedule, a monitoring webhook, or a Grok Bot routine that runs the detector and starts the watcher. Codebase gardening routines (lint debt, flaky tests, stale docs): see docs/GROK-BOT.md in the kit.

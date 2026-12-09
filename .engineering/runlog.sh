@@ -9,14 +9,17 @@
 #        writes .engineering/work/<slug>/briefs/NN-<NODE>.md with the six-field header and logs it
 #   runlog.sh resume <slug>        where the task stands and the next step, after a lost context
 #   runlog.sh incident <slug> <note>   a defect found after merge: logged, and autonomy drops to L0
+#   runlog.sh revert <slug> <sha|PR> [note]   a merged change of this task was reverted (counts in stats)
 #   runlog.sh stats [--since DATE]     numbers from the logs only, plus what they allow
+#   runlog.sh catchup [--since TS]     morning summary after unattended runs: what moved, what needs the human
 # INTAKE: eng-ba logs `INTAKE done --from eng-ba --to eng-lead` when intent.md is ready; the skip path logs `INTAKE skipped --from human --to eng-lead --note "<why>"`.
-# NODE: INTAKE INTENT H1 DESIGN H2 BUILD SIMPLIFY VERIFY REPLAN PR H3 MERGE WATCH INCIDENT ESCALATE LEARN NOTE BRIEF
-# VERIFY status: PASS | ISSUES | BLOCKED. MERGE status: human | auto.
+# NODE: INTAKE INTENT H1 RESTATE DESIGN H2 BUILD SIMPLIFY VERIFY REPLAN PR H3 MERGE WATCH INCIDENT REVERT ESCALATE LEARN NOTE BRIEF
+# VERIFY status: PASS | ISSUES | BLOCKED. VERIFY PASS needs --artifact: the runtime evidence report (a file).
+# MERGE status: human | auto.
 set -u
 root=$(git rev-parse --show-toplevel 2>/dev/null || pwd)
 cfg="$root/.engineering/project.yaml"
-nodes=" INTAKE INTENT H1 DESIGN H2 BUILD SIMPLIFY VERIFY REPLAN PR H3 MERGE WATCH INCIDENT ESCALATE LEARN NOTE BRIEF "
+nodes=" INTAKE INTENT H1 RESTATE DESIGN H2 BUILD SIMPLIFY VERIFY REPLAN PR H3 MERGE WATCH INCIDENT REVERT ESCALATE LEARN NOTE BRIEF "
 die() { echo "runlog.sh: $*" >&2; exit 64; }
 slug_ok() { case "$1" in ""|*[!A-Za-z0-9._-]*) die "task slug may use letters, digits, . _ - only";; esac; }
 clean() { printf '%s' "$1" | tr '\t\n\r' '   '; }
@@ -46,6 +49,10 @@ add() { # slug node status [opts]
     esac
   done
   [ -n "$sha" ] || sha=$(git -C "$root" rev-parse --short=12 HEAD 2>/dev/null || echo none)
+  if [ "$node:$status" = VERIFY:PASS ]; then  # done means runtime evidence, not a diff
+    [ -n "$art" ] || die "VERIFY PASS needs --artifact <evidence report>: what ran, at which SHA, its output and evidence paths"
+    [ -f "$root/$art" ] || [ -f "$art" ] || die "VERIFY PASS evidence $art not found"
+  fi
   ensure "$slug"
   printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$(date +%Y-%m-%dT%H:%M:%S%z)" "$node" "$(clean "$from")" "$(clean "$to")" \
     "$status" "$(round_now "$slug")" "$(clean "$sha")" "$(clean "$art")" "$(clean "$note")" >> "$(logfile "$slug")"
@@ -105,8 +112,9 @@ resume() {
   case "$node:$status" in
     INTAKE:start) next="INTAKE: eng-ba is still clarifying the request with the human; wait for intent.md" ;;
     INTAKE:skipped) next="INTENT: eng-lead writes the minimal intent.md (skip path), logs INTENT done, then H1" ;;
-    INTAKE:*|INTENT:*) next="H1: the human approves intent.md (eng-approve intent $slug), then DESIGN" ;;
-    H1:*) next="DESIGN: brief eng-architect (spec.md, plan.md); H2 if a risk class is marked" ;;
+    INTAKE:*|INTENT:*) next="H1: the human approves intent.md: merges the intent-only PR on GitHub (default), or eng-approve intent $slug in a terminal; check with guard.py approval . intent $slug, then RESTATE" ;;
+    H1:*) next="RESTATE: write restate.md (the goal in your own words, done check, what you will not do); the human confirms in chat, then DESIGN" ;;
+    RESTATE:*) next="DESIGN: brief eng-architect (spec.md, plan.md); H2 if a risk class is marked" ;;
     DESIGN:*|H2:*) next="BUILD: brief eng-builder for the next unit in plan.md" ;;
     BUILD:*) next="SIMPLIFY: eng-architect reviews the diff into simplify.md, then a fresh eng-builder applies it" ;;
     SIMPLIFY:*) next="VERIFY: brief eng-verifier at the code-ready SHA" ;;
@@ -116,6 +124,7 @@ resume() {
     REPLAN:*) next="BUILD from the new plan" ;;
     PR:*|H3:*) next="merge: the human (L0) or eng-release-ops if the guard allows it at the project's level" ;;
     MERGE:*) next="WATCH: .engineering/watch.sh $slug" ;;
+    REVERT:*) next="LEARN: find why it shipped broken and turn it into a check (/eng-correct), then a new intent for the fix" ;;
     WATCH:fail) next="decide: incident (runlog.sh incident $slug ...) or flaky; draft intent.md for a fix" ;;
     WATCH:*) next="done; close the task" ;;
     ESCALATE:*|INCIDENT:*) next="the human decides" ;;
@@ -134,18 +143,64 @@ incident() {
   echo "incident logged for $slug. Autonomy is now L0 for every merge until the human sets the level again (eng-autonomy set)."
 }
 
+revert() {
+  slug=$1; what=${2:-}; shift; [ $# -gt 0 ] && shift; slug_ok "$slug"
+  [ -n "$what" ] || die "revert needs the reverted SHA or PR: runlog.sh revert <slug> <sha|PR> [note]"
+  add "$slug" REVERT "done" --artifact "$what" --note "${*:-reverted after merge}" >/dev/null
+  echo "revert logged for $slug ($what). It counts against promotion in runlog.sh stats; turn the cause into a check (/eng-correct)."
+}
+
+catchup() {
+  since=""
+  [ "${1:-}" = --since ] && since=${2:-}
+  if [ -z "$since" ]; then
+    since=$(date -d '-24 hours' +%Y-%m-%dT%H:%M 2>/dev/null || date -v-24H +%Y-%m-%dT%H:%M 2>/dev/null || date +%Y-%m-%d)
+  fi
+  echo "Catch-up since $since (from run logs and git only; nothing estimated)"
+  logs=()
+  while IFS= read -r f; do logs+=("$f"); done < <(find "$root/.engineering/work" -name run.log 2>/dev/null | sort)
+  if [ ${#logs[@]} -eq 0 ]; then echo "  no run logs"; else
+  awk -F'	' -v since="$since" '
+    FNR==1 { split(FILENAME, p, "/"); slug=p[length(p)-1]; order[++n]=slug }
+    /^#/ || $1=="ts" { next }
+    $2=="BRIEF" { next }
+    { last[slug]=$2 ":" $5; lastart[slug]=$8 }
+    substr($1,1,length(since)) >= since { moved[slug]++; if ($2=="VERIFY") v[slug]=$5 "@" $7; if ($2=="PR") pr[slug]=$8;
+      if ($2=="MERGE") M++; if ($2=="REVERT") R++; if ($2=="INCIDENT") I++; if ($2=="ESCALATE") E++ }
+    END {
+      print "Tasks that moved:"
+      for (i=1;i<=n;i++) { s=order[i]; if (moved[s]) printf "  %-24s %d entries, now %s%s%s\n", s, moved[s], last[s], (v[s]? ", last verify " v[s] : ""), (pr[s]? ", PR " pr[s] : "") }
+      print "Needs you:"
+      need=0
+      for (i=1;i<=n;i++) { s=order[i]; split(last[s], ls, ":"); w=""
+        if (ls[1]=="INTAKE" && ls[2]!="start" || ls[1]=="INTENT") w="approve the intent (merge its intent-only PR on GitHub)"
+        else if (ls[1]=="RESTATE") w="confirm the restatement in chat"
+        else if (ls[1]=="ESCALATE") w="escalated: read the run log and decide"
+        else if (ls[1]=="PR" || ls[1]=="H3") w="review and merge the PR " lastart[s]
+        else if (ls[1]=="INCIDENT") w="incident open: decide rollback or fix"
+        else if (ls[1]=="VERIFY" && ls[2]=="BLOCKED") w="verifier blocked: unblock it"
+        if (w!="") { printf "  %-24s %s\n", s, w; need++ } }
+      if (!need) print "  nothing"
+      printf "Totals since: merged %d, reverted %d, incidents %d, escalations %d\n", M, R, I, E }' "${logs[@]}"
+  fi
+  mainref=""; for b in origin/main main origin/master master; do git -C "$root" rev-parse -q --verify "$b" >/dev/null && { mainref=$b; break; }; done
+  if [ -n "$mainref" ]; then
+    echo "Commits on $mainref since: $(git -C "$root" log "$mainref" --since="$since" --oneline 2>/dev/null | wc -l | tr -d ' ') (reverts: $(git -C "$root" log "$mainref" --since="$since" --oneline --grep='^Revert ' --grep='This reverts commit' 2>/dev/null | wc -l | tr -d ' '))"
+  fi
+}
+
 stats() {
   since=""
   [ "${1:-}" = --since ] && since=${2:-}
-  auto=$(git -C "$root" show main:.engineering/autonomy.yaml 2>/dev/null || git -C "$root" show master:.engineering/autonomy.yaml 2>/dev/null || cat "$root/.engineering/autonomy.yaml" 2>/dev/null)
+  auto=$(git -C "$root" show main:.engineering/autonomy.yaml 2>/dev/null || git -C "$root" show origin/main:.engineering/autonomy.yaml 2>/dev/null || git -C "$root" show master:.engineering/autonomy.yaml 2>/dev/null || cat "$root/.engineering/autonomy.yaml" 2>/dev/null)
   av() { v=$(printf '%s\n' "$auto" | sed -n "s/^$1: *\([^ #]*\).*/\1/p" | head -1); echo "${v:-$2}"; }
   [ -n "$since" ] || since=$(av since "")
   level=$(av level L0)
   logs=()
   while IFS= read -r f; do logs+=("$f"); done < <(find "$root/.engineering/work" -name run.log 2>/dev/null | sort)
-  res="0 0 0 0 0 0 0 0"
+  res="0 0 0 0 0 0 0 0 0"
   [ ${#logs[@]} -eq 0 ] || res=$(awk -F'\t' -v since="$since" '
-    FNR==1 { if (seen) flush(); seen=1; first=""; issues=0; rep=0; esc=0; merged=0; autom=0; inc=0; v=0 }
+    FNR==1 { if (seen) flush(); seen=1; first=""; issues=0; rep=0; esc=0; merged=0; autom=0; inc=0; v=0; rv=0 }
     /^#/ || $1=="ts" { next }
     since != "" && substr($1,1,length(since)) < since { next }
     $2=="VERIFY" { v=1; if (first=="") first=$5; if ($5=="ISSUES") issues++ }
@@ -153,9 +208,11 @@ stats() {
     $2=="ESCALATE" { esc++ }
     $2=="MERGE" { merged=1; if ($5=="auto") autom++ }
     $2=="INCIDENT" && merged { inc++ }
-    function flush() { if (v) { T++; if (first=="PASS") FP++; I+=issues } R+=rep; E+=esc; M+=merged; A+=autom; N+=inc }
-    END { if (seen) flush(); printf "%d %d %d %d %d %d %d %d\n", T, FP, I, R, E, M, A, N }' "${logs[@]}")
-  read -r T FP I R E M A N <<< "$res"
+    $2=="REVERT" { rv++ }
+    function flush() { if (v) { T++; if (first=="PASS") FP++; I+=issues } R+=rep; E+=esc; M+=merged; A+=autom; N+=inc; RV+=rv }
+    END { if (seen) flush(); printf "%d %d %d %d %d %d %d %d %d\n", T, FP, I, R, E, M, A, N, RV }' "${logs[@]}")
+  read -r T FP I R E M A N RV <<< "$res"
+  rpct=0; [ "$M" -gt 0 ] && rpct=$((RV * 100 / M))
   pct=0; avg="0.0"
   if [ "$T" -gt 0 ]; then pct=$((FP * 100 / T)); avg=$(awk -v i="$I" -v t="$T" 'BEGIN{printf "%.1f", i/t}'); fi
   echo "Run-log stats${since:+ since $since} (computed from ${#logs[@]} run logs, nothing estimated)"
@@ -166,17 +223,22 @@ stats() {
   echo "  escalations:               $E"
   echo "  merged:                    $M (auto: $A)"
   echo "  incidents after merge:     $N"
+  echo "  reverted after merge:      $RV ($rpct% of merged)"
+  gr=$(git -C "$root" log main ${since:+--since="$since"} --oneline --grep='^Revert ' --grep='This reverts commit' 2>/dev/null | wc -l | tr -d ' ')
+  [ "${gr:-0}" -le "$RV" ] || echo "  note: git log on main shows $gr revert commit(s); log each with runlog.sh revert <slug> <sha> so stats count it"
   cur=${level#L}; case $cur in [0-3]) ;; *) cur=0 ;; esac
   if [ "$cur" -ge 3 ]; then echo "Level: $level (highest). Nothing to recommend."; return 0; fi
   nx=$((cur + 1))
-  dflt_tasks=(0 10 25 50); dflt_fp=(0 70 80 90)
+  dflt_tasks=(0 10 25 50); dflt_fp=(0 70 80 90); dflt_rv=(0 10 5 2)
   mt=$(av "promote_l${nx}_min_tasks" "${dflt_tasks[$nx]}"); mf=$(av "promote_l${nx}_min_first_pass" "${dflt_fp[$nx]}"); mi=$(av "promote_l${nx}_max_incidents" 0)
+  mr=$(av "promote_l${nx}_max_revert_pct" "${dflt_rv[$nx]}")
   ok=1
   ck() { if [ "$1" = yes ]; then echo "  [met]     $2"; else echo "  [not met] $2"; ok=0; fi; }
   echo "Promotion check $level -> L$nx (thresholds from autonomy.yaml; the human decides):"
   ck "$([ "$T" -ge "$mt" ] && echo yes)" "at least $mt verified tasks (have $T)"
   ck "$([ "$pct" -ge "$mf" ] && echo yes)" "first-verify PASS rate at least $mf% (have $pct%)"
   ck "$([ "$N" -le "$mi" ] && echo yes)" "at most $mi incidents after merge (have $N)"
+  ck "$([ "$rpct" -le "$mr" ] && echo yes)" "revert rate at most $mr% of merged (have $rpct%)"
   if [ $ok -eq 1 ]; then echo "Data supports L$nx. To raise it: eng-autonomy set L$nx (human only), commit on main."
   else echo "Stay at $level."; fi
 }
@@ -187,6 +249,8 @@ case $cmd in
   brief) [ $# -ge 1 ] || die "usage: runlog.sh brief <slug> --node N --from R --to R --input P --done C"; brief "$@" ;;
   resume) [ $# -ge 1 ] || die "usage: runlog.sh resume <slug>"; resume "$1" ;;
   incident) [ $# -ge 1 ] || die "usage: runlog.sh incident <slug> <note>"; incident "$@" ;;
+  revert) [ $# -ge 2 ] || die "usage: runlog.sh revert <slug> <sha|PR> [note]"; revert "$@" ;;
+  catchup) catchup "$@" ;;
   stats) stats "$@" ;;
-  *) sed -n '2,17p' "$0"; exit 64 ;;
+  *) sed -n '2,20p' "$0"; exit 64 ;;
 esac

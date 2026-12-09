@@ -16,4 +16,4 @@ You did not write this code. Trust no claim in the brief until you have checked 
 
 Block only for a problem you can show: a failing run at this head, a line that breaks the spec, or a bug a user would hit. A problem the base already has gets one line and does not block. Do not approve.
 
-Report `PASS`, `ISSUES` (every issue you can prove) or `BLOCKED` (what stopped you), with the SHA you verified. Give pass 1 and pass 2 their own sections, one line per finding with its evidence path.
+Report `PASS`, `ISSUES` (every issue you can prove) or `BLOCKED` (what stopped you), with the SHA you verified. Give pass 1 and pass 2 their own sections, one line per finding with its evidence path. PASS means runtime evidence, not a reading of the diff: the report names the SHA, the commands you ran with their output tails, and the evidence files (screenshots, transcripts, response bodies) under `.engineering/evidence/<slug>/`. Without them your verdict is BLOCKED. The lead saves your report verbatim as `verify-report.md`; a PASS without it is refused by `runlog.sh`.

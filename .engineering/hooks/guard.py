@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""engineering-team guard (v0.4).
+"""engineering-team guard (v0.5).
 
 Hook mode (no arguments): reads one hook event as JSON on stdin and answers allow, ask or deny
 in the format of the surface that called it (Grok Build / Cursor, Claude Code, Grok Build TUI).
@@ -8,6 +8,12 @@ Helper modes, used by the kit's scripts:
   guard.py level <repo>                 effective autonomy level and why
   guard.py gate <repo> [branch]         intent/spec approval gate for a task branch (exit 1 = closed)
   guard.py check-command <cwd> <cmd>    run the shell rules on one command (prints allow|ask|deny)
+  guard.py approval <repo> intent|spec [slug]   is the artifact approved, and by which method (exit 1 = no)
+  guard.py chat-allowed <repo>          is chat approval (method B) switched on for this project (exit 1 = no)
+
+Approval methods (docs/GITHUB.md): A) the exact file is on <remote>/main, merged through a GitHub PR
+(default, always on); C) eng-approve in the human's terminal (always on); B) the owner's words in Grok
+Bot chat recorded in .engineering/approvals.log (only when autonomy.yaml on main enables it).
 
 What it enforces (only where a hook actually runs):
   - merges: denied at autonomy L0; at L1-L3 allowed only when machine-checkable conditions hold
@@ -56,6 +62,8 @@ PROTECTED_PREFIXES = (
     ".engineering/scope.sh",
     ".engineering/watch.sh",
     ".engineering/autonomy.sh",
+    ".engineering/chat-approve.sh",
+    ".engineering/approvals.log",
     ".cursor/hooks.json",
     ".cursor/hooks/",
     ".claude/settings.json",
@@ -63,8 +71,14 @@ PROTECTED_PREFIXES = (
     ".grok/settings.json",
     ".grok/hooks.json",
     ".git/",
+    ".github/workflows/",
+    ".github/CODEOWNERS",
+    "CODEOWNERS",
+    "docs/CODEOWNERS",
 )
 PROTECTED_REGEX = (re.compile(r"^\.engineering/work/[^/]+/run\.log$"),)
+# Written only by the kit's scripts, but committed with the task like any artifact.
+SCRIPT_WRITTEN = PROTECTED_REGEX + (re.compile(r"^\.engineering/approvals\.log$"),)
 PROTECTED_HOME = (
     ".gitconfig",
     ".config/git/config",
@@ -83,6 +97,9 @@ NEVER_AUTO_MERGE = PROTECTED_PREFIXES + (
 )
 TEST_PATH = re.compile(r"(^|/)(tests?|spec|__tests__)/|(_test|\.test|\.spec|_spec)\.[A-Za-z]+$|(^|/)test_[^/]*\.py$")
 ARTIFACT_PATH = re.compile(r"^(\.engineering/work/[^/]+/[^/]+|docs/(intent|spec|plan)\.md|docs/decisions\.tsv)$")
+DRAFT_MARK = re.compile(r"^Status:\s*draft\b", re.M | re.I)
+PLACEHOLDER = re.compile(r"<short title>|<testable statement>|^TODO[: ]", re.M)
+TIERS = {"low": 0, "medium": 1, "high": 2}
 ENV_FILE = re.compile(r"(^|/)\.env(\.[A-Za-z0-9_-]+)?$")
 ENV_OK = re.compile(r"\.env\.(example|sample|template)$")
 
@@ -199,7 +216,7 @@ def rel_to_root(root, path, cwd):
     return None
 
 
-MANAGED = re.compile(r"^\.engineering/((check|round|runlog|scope|watch|autonomy)\.sh|hooks/guard(\.py|-shell\.sh|-legacy\.sh)|evals/run\.sh)$")
+MANAGED = re.compile(r"^\.engineering/((check|round|runlog|scope|watch|autonomy|chat-approve)\.sh|hooks/guard(\.py|-shell\.sh|-legacy\.sh)|evals/run\.sh)$")
 
 
 def trusted_script(path, cwd):
@@ -264,7 +281,82 @@ def task_artifacts(root, slug):
     return slug, os.path.join(w, "intent.md"), os.path.join(w, "spec.md")
 
 
-def approval_ok(root, key, kind, artifact):
+def main_refs(root):
+    """(branch name, refs) for main: the GitHub copy (<remote>/main) first, then the local branch."""
+    remote = yaml_value(project_yaml(root), "github_remote", "origin")
+    for b in MAIN_BRANCHES:
+        refs = [r for r in ("refs/remotes/%s/%s" % (remote, b), "refs/heads/" + b)
+                if git(root, "rev-parse", "--verify", "-q", r)]
+        if refs:
+            return b, refs
+    return None, []
+
+
+def autonomy_copies(root):
+    base, refs = main_refs(root)
+    return base, [(r, git(root, "show", "%s:.engineering/autonomy.yaml" % r)) for r in refs]
+
+
+def approval_settings(root):
+    """Method B is on only when every copy of main (local and GitHub) enables it; the strictest tier wins."""
+    _, copies = autonomy_copies(root)
+    texts = [t for _, t in copies]
+    chat = bool(texts) and all(t and (yaml_value(t, "chat_approval", "disabled") or "").lower() == "enabled"
+                               for t in texts)
+    tier = min((TIERS.get((yaml_value(t, "chat_approval_max_risk_tier", "low") or "low").lower(), 0)
+                for t in texts if t), default=0)
+    verify = any(t and yaml_value(t, "approval_github_verify", "false") == "true" for t in texts)
+    return {"chat": chat, "chat_max_tier": tier, "gh_verify": verify}
+
+
+def project_tier(root):
+    base, refs = main_refs(root)
+    tiers = [yaml_value(project_yaml(root), "risk_tier", "medium")]
+    for r in refs:
+        tiers.append(yaml_value(git(root, "show", "%s:.engineering/project.yaml" % r) or "", "risk_tier", "medium"))
+    return max(TIERS.get((t or "medium").lower(), 1) for t in tiers)
+
+
+def not_ready(text):
+    if text is None:
+        return "not found"
+    if DRAFT_MARK.search(text):
+        return "still marked Status: draft"
+    if PLACEHOLDER.search(text):
+        return "still has template placeholders"
+    return None
+
+
+def github_approval(root, artifact):
+    """Method A: the exact artifact is on <remote>/main. Under branch protection only a merged PR puts it there."""
+    _, refs = main_refs(root)
+    remote_refs = [r for r in refs if r.startswith("refs/remotes/")]
+    rel = os.path.relpath(artifact, root)
+    if not remote_refs:
+        return False, "no GitHub copy of main in this clone (no %s/main; push the repo and git fetch)" % (
+            yaml_value(project_yaml(root), "github_remote", "origin"))
+    ref = remote_refs[0]
+    on_main = git(root, "rev-parse", "-q", "--verify", "%s:%s" % (ref, rel))
+    if not on_main:
+        return False, "%s is not on %s (merge its approval PR, then git fetch)" % (rel, ref[len("refs/remotes/"):])
+    here = git(root, "hash-object", "--", artifact)
+    if here != on_main:
+        return False, "%s differs from the copy on %s (edited after the merge, or not fetched)" % (
+            rel, ref[len("refs/remotes/"):])
+    bad = not_ready(git(root, "show", "%s:%s" % (ref, rel)))
+    if bad:
+        return False, "%s on %s is %s" % (rel, ref[len("refs/remotes/"):], bad)
+    if approval_settings(root)["gh_verify"]:
+        base = ref.rsplit("/", 1)[1]
+        rc, out, err = run(["gh", "api", "repos/{owner}/{repo}/contents/%s?ref=%s" % (rel, base), "--jq", ".sha"],
+                           cwd=root)
+        if rc != 0 or out.strip() != on_main:
+            return False, "GitHub does not confirm %s on %s (%s)" % (rel, base, (err or out).strip()[:80] or "mismatch")
+    return True, "merged on GitHub (%s matches %s)" % (rel, ref[len("refs/remotes/"):])
+
+
+def tty_approval(root, key, kind, artifact):
+    """Method C: eng-approve in the human's terminal, hash recorded in the git common dir."""
     d = approvals_dir(root)
     if not d:
         return False, "not a git repository"
@@ -277,7 +369,49 @@ def approval_ok(root, key, kind, artifact):
         return False, "%s not found" % os.path.relpath(artifact, root)
     if want != have:
         return False, "%s changed after it was approved" % os.path.relpath(artifact, root)
-    return True, "approved by %s" % yaml_value(rec, "approved_by", "?")
+    return True, "approved by %s in a terminal" % yaml_value(rec, "approved_by", "?")
+
+
+def chat_allowed(root):
+    s = approval_settings(root)
+    if not s["chat"]:
+        return False, "chat approval (method B) is off: autonomy.yaml on main does not say chat_approval: enabled"
+    names = {v: k for k, v in TIERS.items()}
+    if project_tier(root) > s["chat_max_tier"]:
+        return False, "chat approval is allowed only up to risk_tier %s" % names[s["chat_max_tier"]]
+    return True, "chat approval enabled up to risk_tier %s" % names[s["chat_max_tier"]]
+
+
+def chat_approval(root, key, kind, artifact):
+    """Method B: a line written by chat-approve.sh. Relies on the agent reporting the chat truthfully."""
+    ok, why = chat_allowed(root)
+    if not ok:
+        return False, why
+    have = sha256_file(artifact)
+    last = None
+    for line in (read(os.path.join(root, ".engineering", "approvals.log")) or "").splitlines():
+        f = line.split("\t")
+        if len(f) >= 7 and not line.startswith("#") and f[1] == kind and f[2] == key:
+            last = f
+    if not last or last[4] != "chat":
+        return False, "no chat approval recorded for %s %s" % (kind, key)
+    if last[3] != have:
+        return False, "%s changed after the chat approval" % os.path.relpath(artifact, root)
+    return True, "approved by %s in chat (message %s)" % (last[5], last[6])
+
+
+def approval_ok(root, key, kind, artifact):
+    """Any of the three methods. The reason names what is missing when none holds."""
+    if sha256_file(artifact) is None:
+        return False, "%s not found" % os.path.relpath(artifact, root)
+    reasons = []
+    for f in (lambda: github_approval(root, artifact), lambda: tty_approval(root, key, kind, artifact),
+              lambda: chat_approval(root, key, kind, artifact)):
+        ok, why = f()
+        if ok:
+            return True, why
+        reasons.append(why)
+    return False, "; ".join(reasons)
 
 
 def spec_classes(text):
@@ -312,37 +446,42 @@ def gate(root, branch, files=None):
     key, intent, spec = task_artifacts(root, slug)
     ok, why = approval_ok(root, key, "intent", intent)
     if not ok:
-        return False, "intent not approved for '%s': %s. The human runs: eng-approve intent %s" % (
-            slug, why, "" if key == "project" else slug)
+        return False, ("intent not approved for '%s': %s. The human merges a PR that holds only %s on GitHub, "
+                       "or runs: eng-approve intent %s" % (slug, why, os.path.relpath(intent, root),
+                                                          "" if key == "project" else slug))
     if spec_needed(root, read(spec)):
         ok, why = approval_ok(root, key, "spec", spec)
         if not ok:
-            return False, "spec approval (H2) needed for '%s': %s. The human runs: eng-approve spec %s" % (
-                slug, why, "" if key == "project" else slug)
+            return False, ("spec approval (H2) needed for '%s': %s. The human merges a PR that holds only %s on "
+                           "GitHub, or runs: eng-approve spec %s" % (slug, why, os.path.relpath(spec, root),
+                                                                    "" if key == "project" else slug))
     return True, "approved"
 
 
-def autonomy_text(root):
-    for b in MAIN_BRANCHES:
-        if git(root, "rev-parse", "--verify", "-q", "refs/heads/" + b):
-            out = git(root, "show", "%s:.engineering/autonomy.yaml" % b)
-            return out, b
-    return None, None
+def level_of(text):
+    lv = (yaml_value(text, "level", "L0") or "L0").upper()
+    m = re.fullmatch(r"L([0-3])", lv)
+    return (int(m.group(1)) if m else 0), lv
 
 
 def effective_level(root):
-    """(level int, info dict). Reads the autonomy file from the main branch, never the working tree."""
-    text, base = autonomy_text(root)
+    """(level int, info dict). Reads the autonomy file from main (the GitHub copy and the local branch; the
+    lower level wins), never the working tree."""
+    base, copies = autonomy_copies(root)
     info = {"base": base, "configured": "L0", "since": None, "reasons": []}
-    if not text:
-        info["reasons"].append("no .engineering/autonomy.yaml on main/master: L0")
+    if not copies or any(not t for _, t in copies):
+        missing = [r for r, t in copies if not t] or ["main/master"]
+        info["reasons"].append("no .engineering/autonomy.yaml on %s: L0" % ", ".join(missing))
         return 0, info
-    lv = (yaml_value(text, "level", "L0") or "L0").upper()
-    m = re.fullmatch(r"L([0-3])", lv)
-    if not m:
+    ranked = sorted(copies, key=lambda c: level_of(c[1])[0])
+    ref, text = ranked[0]
+    if len({level_of(t)[0] for _, t in copies}) > 1:
+        info["reasons"].append("copies of main disagree (%s): using the lower" % ", ".join(
+            "%s says %s" % (r.replace("refs/heads/", "").replace("refs/remotes/", ""), level_of(t)[1]) for r, t in copies))
+    level, lv = level_of(text)
+    if not re.fullmatch(r"L[0-3]", lv):
         info["reasons"].append("unreadable level '%s': L0" % lv)
         return 0, info
-    level = int(m.group(1))
     info["configured"] = "L%d" % level
     since = yaml_value(text, "since")
     info["since"] = since
@@ -669,14 +808,21 @@ class Analyzer:
             raise Deny("printing the whole environment can leak secrets.")
         if prog in ("set", "declare", "typeset") and (not args or args in (["-x"], ["-p"], ["-px"])):
             raise Deny("printing the whole environment can leak secrets.")
-        # human-only commands
-        if prog in ("eng-approve", "approve.sh"):
+        # human-only commands, also when run as "bash <script> ..."
+        hp, ha = prog, args
+        if prog in SHELLS and "-c" not in args:
+            i = next((n for n, a in enumerate(args) if not a.startswith("-")), None)
+            if i is not None:
+                hp, ha = os.path.basename(args[i]), args[i + 1:]
+        if hp in ("eng-approve", "approve.sh"):
             raise Deny("approvals are given by the human in their own terminal (eng-approve).")
-        if prog in ("eng-autonomy", "autonomy.sh") and args[:1] == ["set"]:
+        if hp in ("eng-github", "github-setup.sh") and ("--apply" in ha or "apply" in ha[:1]):
+            raise Deny("changing branch protection is a human step (eng-github --apply in your own terminal).")
+        if hp in ("eng-autonomy", "autonomy.sh") and ha[:1] == ["set"]:
             raise Deny("only the human sets the autonomy level.")
-        if prog == "round.sh" and "--reset" in args:
+        if hp == "round.sh" and "--reset" in ha:
             raise Deny("resetting the round counter is a human step.")
-        if prog == "eng-incident-clear":
+        if hp == "eng-incident-clear":
             raise Deny("clearing incidents is a human step.")
         # shells and code
         if prog in SHELLS:
@@ -984,7 +1130,7 @@ class Analyzer:
         files = [f for f in dict.fromkeys(files) if f]
         for f in files:
             pr = protected(f, root, root)
-            if pr and not any(rx.search(f) for rx in PROTECTED_REGEX):  # run logs are committed, never hand-edited
+            if pr and not any(rx.search(f) for rx in SCRIPT_WRITTEN):  # run logs and approvals.log: committed, never hand-edited
                 raise Deny("this commit includes %s, which only the human changes." % pr)
         ok, why = gate(root, branch, files)
         if not ok:
@@ -1201,6 +1347,25 @@ def main():
         br = sys.argv[3] if len(sys.argv) > 3 else current_branch(root)
         ok, why = gate(root, br)
         print(("OPEN  " if ok else "CLOSED  ") + why)
+        sys.exit(0 if ok else 1)
+    if mode == "approval":
+        root = repo_root(sys.argv[2] if len(sys.argv) > 2 else ".")
+        kind = sys.argv[3] if len(sys.argv) > 3 else ""
+        if not root or kind not in ("intent", "spec"):
+            print("usage: guard.py approval <repo> intent|spec [slug]")
+            sys.exit(64)
+        slug = sys.argv[4] if len(sys.argv) > 4 else ""
+        if yaml_value(project_yaml(root), "phase", "active") != "greenfield" and not slug:
+            print("usage: guard.py approval <repo> intent|spec <slug> (slug needed outside greenfield)")
+            sys.exit(64)
+        key, intent, spec = task_artifacts(root, slug or "project")
+        ok, why = approval_ok(root, key, kind, intent if kind == "intent" else spec)
+        print(("APPROVED  " if ok else "NOT APPROVED  ") + why)
+        sys.exit(0 if ok else 1)
+    if mode == "chat-allowed":
+        root = repo_root(sys.argv[2] if len(sys.argv) > 2 else ".")
+        ok, why = chat_allowed(root) if root else (False, "not a git repository")
+        print(("ON  " if ok else "OFF  ") + why)
         sys.exit(0 if ok else 1)
     if mode == "check-command":
         cwd, cmd = sys.argv[2], sys.argv[3]

@@ -36,10 +36,17 @@ lead_intent_ok() { # path
   esac
   # shellcheck disable=SC2086  # the log path may hold a glob on purpose
   cat $logs 2>/dev/null | awk -F'\t' '$2=="INTAKE" && $3=="eng-ba" {f=1} END{exit !f}' || return 0
+  [ -f "$1" ] || return 1
+  # approved by any method (merged on GitHub, eng-approve, or chat when enabled) and unchanged since
+  g=.engineering/hooks/guard.py
+  if [ -f "$g" ] && command -v python3 >/dev/null 2>&1; then
+    if [ "$key" = project ]; then python3 "$g" approval . intent >/dev/null 2>&1 && return 0
+    else python3 "$g" approval . intent "$key" >/dev/null 2>&1 && return 0; fi
+  fi
   common=$(git rev-parse --git-common-dir 2>/dev/null) || return 1
   case $common in /*) ;; *) common="$root/$common" ;; esac
   rec="$common/eng-approvals/$key.intent"
-  [ -f "$rec" ] && [ -f "$1" ] || return 1
+  [ -f "$rec" ] || return 1
   if command -v sha256sum >/dev/null 2>&1; then sum=$(sha256sum "$1" | cut -d' ' -f1); else sum=$(shasum -a 256 "$1" | cut -d' ' -f1); fi
   [ "$(sed -n 's/^sha256: //p' "$rec")" = "$sum" ]
 }
@@ -51,9 +58,9 @@ allowed() { # role path
     lead)
       case $2 in
         $w/intent.md|docs/intent.md) lead_intent_ok "$2"; return ;;  # skip path only; see lead_intent_ok
-        $w/plan.md|$w/decisions.tsv|$w/briefs/*|docs/decisions.tsv) return 0 ;;
+        $w/plan.md|$w/decisions.tsv|$w/briefs/*|$w/restate.md|$w/verify-report*.md|docs/decisions.tsv|docs/restate.md) return 0 ;;
       esac ;;
-    architect) case $2 in $w/spec.md|$w/plan.md|$w/decisions.tsv|$w/simplify.md|docs/spec.md|docs/plan.md|docs/decisions.tsv) return 0 ;; esac ;;
+    architect) case $2 in $w/spec.md|$w/plan.md|$w/decisions.tsv|$w/simplify.md|docs/spec.md|docs/plan.md|docs/decisions.tsv|docs/prototypes.md) return 0 ;; esac ;;
     verifier) ;;
     release-ops) case $2 in $w/pr.md|$w/watch.md|$w/intent-draft.md) return 0 ;; esac ;;
     builder)
@@ -61,6 +68,7 @@ allowed() { # role path
         .engineering/autonomy.yaml|.engineering/project.yaml|.engineering/incidents.log|.engineering/state/*|.engineering/hooks/*) return 1 ;;
         .engineering/check.sh|.engineering/round.sh|.engineering/runlog.sh|.engineering/scope.sh|.engineering/watch.sh|.engineering/autonomy.sh) return 1 ;;
         .cursor/hooks.json|.claude/settings.json|.claude/settings.local.json|.git/*) return 1 ;;
+        .engineering/work/*/restate.md|.engineering/work/*/verify-report*.md|docs/restate.md|.engineering/approvals.log|.engineering/chat-approve.sh|.github/workflows/*|.github/CODEOWNERS) return 1 ;;
         .engineering/work/*/intent.md|.engineering/work/*/spec.md|.engineering/work/*/simplify.md|.engineering/work/*/pr.md|.engineering/work/*/watch.md|.engineering/work/*/briefs/*) return 1 ;;
         docs/intent.md|docs/spec.md|docs/plan.md) return 1 ;;
         .engineering/work/*) [ -z "$slug" ] && return 0; case $2 in $w/*) return 0 ;; esac; return 1 ;;

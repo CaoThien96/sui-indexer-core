@@ -84,6 +84,12 @@ task_base() {
   done
   echo HEAD
 }
+prose() { # agent-facing prose budget: rules that must hold belong in checks, not more text (/eng-prune-prose)
+  max=$(sed -n 's/^  max_agents_md_lines: *\([0-9]*\).*/\1/p' "$cfg" 2>/dev/null | head -1); max=${max:-150}
+  [ -f AGENTS.md ] || return 0
+  n=$(wc -l < AGENTS.md | tr -d ' ')
+  if [ "$n" -gt "$max" ]; then note "WARN  prose: AGENTS.md has $n lines (budget $max); run /eng-prune-prose"; fi
+}
 scope() {
   [ -n "${ENG_ROLE:-}" ] || return 0
   if out=$(.engineering/scope.sh "$ENG_ROLE" ${ENG_SCOPE_BASE:+--base "$ENG_SCOPE_BASE"} ${slug:+--slug "$slug"} 2>&1); then note "PASS  scope: ${out#SCOPE: PASS  }"
@@ -100,7 +106,7 @@ case "$mode" in
   --fast)
     run_step lint; run_step typecheck
     working_tree; secret_scan "$tmp_diff"; env_files "$tmp_names"; fix_integrity
-    gates; risk_classes "$(task_base)"; scope ;;
+    gates; risk_classes "$(task_base)"; prose; scope ;;
   --ci)
     run_step lint; run_step typecheck; run_step test; run_step build
     base=${ENG_BASE:-origin/main}
@@ -111,7 +117,7 @@ case "$mode" in
   default)
     run_step lint; run_step typecheck; run_step test
     working_tree; secret_scan "$tmp_diff"; env_files "$tmp_names"; fix_integrity
-    gates; risk_classes "$(task_base)"; scope ;;
+    gates; risk_classes "$(task_base)"; prose; scope ;;
   *) echo "usage: check.sh [--fast|--ci|--secrets-only]" >&2; exit 64 ;;
 esac
 
