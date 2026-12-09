@@ -1,0 +1,35 @@
+# Merge autonomy for this project. HUMAN ONLY: the guard blocks agents from writing this file,
+# and it reads the copy committed on main/master, never the working tree. Change it with
+# `eng-autonomy set L<n>` in your own terminal, then commit it on main yourself.
+#
+# L0  a human merges every PR (default).
+# L1  agents may merge a PR when the guard can check all of: verifier PASS at the head SHA in the
+#     task's run log, every CI check green, intent (and spec if needed) approved, at most
+#     l1_max_lines changed lines and l1_max_files files, no risk class in spec.md, project not
+#     risk_tier high, no edits to existing tests.
+# L2  as L1 with the L2 size limits; edits to existing tests and risk_tier high projects allowed.
+# L3  as L2 with the L3 size limits; risk classes new-architecture, security, public-api allowed
+#     when the human approved spec.md (H2).
+# Never at any level: production deploys, publishing, `--admin`/`--auto` merges, migrations or
+# money changes (one-way doors), PRs that touch hooks, approvals, this file, project.yaml,
+# check scripts, CI workflows, agent config (.cursor/ .claude/ .grok/ AGENTS.md CLAUDE.md REVIEW.md).
+# Any incident after a merge (`runlog.sh incident`) drops the effective level to L0 until you run
+# `eng-autonomy set` again, which moves `since`.
+level: L0
+since: 2026-12-08T21:20:08
+l1_max_lines: 200
+l1_max_files: 10
+l2_max_lines: 600
+l2_max_files: 25
+l3_max_lines: 1500
+l3_max_files: 60
+# Promotion hints for `runlog.sh stats` (numbers since `since`; you decide):
+promote_l1_min_tasks: 10
+promote_l1_min_first_pass: 70
+promote_l1_max_incidents: 0
+promote_l2_min_tasks: 25
+promote_l2_min_first_pass: 80
+promote_l2_max_incidents: 0
+promote_l3_min_tasks: 50
+promote_l3_min_first_pass: 90
+promote_l3_max_incidents: 0

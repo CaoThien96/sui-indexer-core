@@ -1,0 +1,19 @@
+# eng-checks: the required status check on main (eng-github sets branch protection to require it).
+# Installed by eng-onboard / eng-new. Agents may not edit workflows (guard-protected); you do.
+name: eng-checks
+on:
+  pull_request:
+  push:
+    branches: [main, master]
+jobs:
+  eng-checks:
+    name: eng-checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      # Add your stack's setup step here (setup-node, setup-python, setup-go...).
+      - name: Project checks
+        env:
+          ENG_BASE: ${{ github.event.pull_request.base.sha || 'origin/main' }}
+        run: .engineering/check.sh --ci

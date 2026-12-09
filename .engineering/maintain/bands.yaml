@@ -1,0 +1,10 @@
+# One metric per file. Detection is a deterministic script, never a model.
+metric: ci_test_failure_rate        # or post_deploy_5xx_rate, p95_latency_ms, pr_cycle_time_h
+source: "<command that prints the current value>"
+baseline: rolling_30d
+rules: western_electric
+tiers:
+  1sigma: { action: log }
+  2sigma: { action: diagnose, agent: eng-release-ops, readonly: true }
+  3sigma: { action: propose, routes: [pull_request] }   # add runbook:<name> only after it is rehearsed
+preapproved_runbooks: []           # e.g. [rollback-deploy] once rehearsed in staging
