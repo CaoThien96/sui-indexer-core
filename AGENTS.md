@@ -9,7 +9,7 @@
 <!-- engineering-team:begin (managed by onboard-project.sh; edit outside this block) -->
 ## Engineering team
 This repo uses the engineering-team kit. Read `.engineering/project.yaml` for stack, commands, risk tier, caps and gates. Team rules:
-- Done means runtime evidence. Run `.engineering/check.sh` and the `verify-sui-token-analytics` skill on the running app; the evidence report goes in `verify-report.md`, not just a diff.
+- Done means runtime evidence. Run `.engineering/check.sh` and the `verify-sui-indexer-core` skill on the running app; the evidence report goes in `verify-report.md`, not just a diff.
 - No code before the intent is approved: the owner merges a PR that holds only `.engineering/work/<slug>/intent.md` (default), or runs `eng-approve intent <slug>`; chat approval only if `autonomy.yaml` on main enables it. Check with `python3 .engineering/hooks/guard.py approval . intent <slug>`. Same for `spec.md` when it marks a risk class.
 - Restate the goal in your own words (`restate.md`) and get it confirmed before design or code. Task branches are `eng/<slug>`.
 - Fix rounds: `.engineering/round.sh <task>` (max 2, then REPLAN, then ESCALATE). Obey its exit code.
