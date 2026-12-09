@@ -1,0 +1,1 @@
+# sui-indexer-core
