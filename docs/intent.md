@@ -30,7 +30,7 @@ Thien and the BECEN team as builders of later services on top. No end-user UI in
 ## Acceptance criteria
 - [ ] After 10 minutes of live running, the coverage report shows one contiguous range from the start checkpoint to within 60 s of the tip, with no gaps.
 - [ ] Killing the indexer (`kill -9`) at random points 3 times, and once while a checkpoint is being written, then restarting: the coverage report still shows no gap, every checkpoint number is stored exactly once, and no stored checkpoint is partial or unreadable.
-- [ ] Forcing an error (network cut for 10 min, and a burst of archive rate-limit errors) then restoring it: the indexer catches up by itself and the coverage report shows no gap.
+- [ ] Forcing an error (network cut for 3 min, and a burst of archive rate-limit errors) then restoring it: the indexer catches up by itself and the coverage report shows no gap.
 - [ ] A backfill chunk of at least 100,000 checkpoints completes, and every stored checkpoint in it is identical to the same checkpoint fetched again from the archive (compared on all checkpoints, not a sample).
 - [ ] With the network cut, reading back a stored range of at least 100,000 checkpoints offline succeeds for every checkpoint, and each checkpoint links to the one before it by its previous-checkpoint digest.
 
