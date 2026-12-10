@@ -75,13 +75,19 @@ impl Handler for BlobPipeline {
         let seq = blob.sequence_number;
         let proto = blob.proto_bytes.clone();
         let store = conn.store().clone();
-        let written = tokio::task::spawn_blocking(move || {
+        let (old, new) = tokio::task::spawn_blocking(move || {
             let data = zstd::encode_all(&proto[..], ZSTD_LEVEL)?;
+            // A rewrite of the same checkpoint (retried commit) replaces bytes, not adds them.
+            let old = store.blob_len(seq)?.unwrap_or(0);
             store.put_blob(seq, &data)?;
-            anyhow::Ok(data.len() as u64)
+            anyhow::Ok((old, data.len() as u64))
         })
         .await??;
-        self.bytes_written.fetch_add(written, Ordering::Relaxed);
+        let _ = self
+            .bytes_written
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |b| {
+                Some((b + new).saturating_sub(old))
+            });
         Ok(1)
     }
 }

@@ -48,7 +48,7 @@ pub async fn run(cfg: &Config) -> anyhow::Result<()> {
     };
     info!(l0 = state.l0, store_dir = %cfg.store_dir.display(), "suix live starting");
 
-    let bytes = Arc::new(AtomicU64::new(store.read_counter(LIVE_BYTES)?));
+    let bytes = Arc::new(AtomicU64::new(live_bytes_at_start(&store, state.l0)?));
     let client_args = ClientArgs {
         ingestion: IngestionClientArgs {
             rpc_api_url: Some(cfg.archive_url.parse().context("archive_url")?),
@@ -107,6 +107,14 @@ pub async fn run(cfg: &Config) -> anyhow::Result<()> {
         Err(ServiceError::Aborted) => anyhow::bail!("live aborted (grace period elapsed)"),
         Err(ServiceError::Task(e)) => Err(e.context("live task failed")),
     }
+}
+
+/// Live's byte counter at start, recounted from the blobs live owns ([L0, ∞)) and persisted, so
+/// increments lost to a SIGKILL between 60 s persists are not lost from the count.
+pub fn live_bytes_at_start(store: &FsStore, l0: u64) -> anyhow::Result<u64> {
+    let bytes = store.blob_bytes_from(l0)?;
+    store.write_counter(LIVE_BYTES, bytes)?;
+    Ok(bytes)
 }
 
 async fn first_start_state(cfg: &Config) -> anyhow::Result<State> {

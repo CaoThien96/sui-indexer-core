@@ -102,6 +102,26 @@ impl FsStore {
         })
     }
 
+    /// Opens an existing store for reading only: creates nothing and sweeps nothing (a live
+    /// writer may be mid-put). Errors when the directory does not exist.
+    pub fn open_read_only(root: impl AsRef<Path>) -> anyhow::Result<Self> {
+        let root = root.as_ref().to_path_buf();
+        if !root.is_dir() {
+            bail!(
+                "store_dir {} does not exist (check store_dir in the config, or run suix live first)",
+                root.display()
+            );
+        }
+        Ok(Self {
+            inner: Arc::new(Inner {
+                root,
+                watermark_lock: Mutex::new(()),
+                fault_before_rename: AtomicBool::new(false),
+                tmp_counter: AtomicU64::new(0),
+            }),
+        })
+    }
+
     pub fn root(&self) -> &Path {
         &self.inner.root
     }
@@ -123,6 +143,24 @@ impl FsStore {
             bail!("fault: put interrupted before rename ({})", tmp.display());
         }
         rename_and_sync(&tmp, &path)
+    }
+
+    /// Size of the stored blob for `seq`, if any.
+    pub fn blob_len(&self, seq: u64) -> anyhow::Result<Option<u64>> {
+        match fs::metadata(self.blob_path(seq)) {
+            Ok(m) => Ok(Some(m.len())),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e.into()),
+        }
+    }
+
+    /// Total size of stored blobs numbered `lo` or higher (temps excluded).
+    pub fn blob_bytes_from(&self, lo: u64) -> anyhow::Result<u64> {
+        let mut total = 0;
+        for n in self.list_blobs()?.into_iter().filter(|&n| n >= lo) {
+            total += self.blob_len(n)?.unwrap_or(0);
+        }
+        Ok(total)
     }
 
     pub fn get_blob(&self, seq: u64) -> anyhow::Result<Option<Vec<u8>>> {

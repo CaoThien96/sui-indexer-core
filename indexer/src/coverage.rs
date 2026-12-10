@@ -79,7 +79,7 @@ pub fn missing_ranges(stored: &[(u64, u64)], lo: u64, hi: u64) -> Vec<(u64, u64)
 
 /// Offline report from the store directory only.
 pub fn fast_report(root: &Path) -> anyhow::Result<Coverage> {
-    let store = FsStore::open(root)?;
+    let store = FsStore::open_read_only(root)?;
     let state = store.read_state()?;
     let mut raw = vec![];
 
@@ -92,8 +92,13 @@ pub fn fast_report(root: &Path) -> anyhow::Result<Coverage> {
     }
 
     let wm_dir = root.join("_metadata").join("watermarks");
-    for entry in std::fs::read_dir(&wm_dir)? {
-        let name = entry?.file_name().to_string_lossy().into_owned();
+    let entries = match std::fs::read_dir(&wm_dir) {
+        Ok(e) => e.collect::<Result<Vec<_>, _>>()?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => vec![],
+        Err(e) => return Err(e.into()),
+    };
+    for entry in entries {
+        let name = entry.file_name().to_string_lossy().into_owned();
         let Some(key) = name.strip_suffix(".json") else {
             continue;
         };

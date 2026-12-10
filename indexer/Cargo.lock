@@ -7198,7 +7198,6 @@ dependencies = [
  "serde_json",
  "sui-checkpoint-blob-indexer",
  "sui-indexer-alt-framework",
- "sui-indexer-alt-framework-store-traits",
  "sui-indexer-alt-object-store",
  "sui-rpc",
  "sui-types",

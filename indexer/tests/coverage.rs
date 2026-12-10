@@ -85,3 +85,68 @@ fn fast_report_on_empty_store_has_no_ranges() {
     assert!(report.ranges.is_empty());
     assert_eq!(report.stored_checkpoints, 0);
 }
+
+/// Fix round 1, finding F3: coverage is read-only. A missing store_dir is an error and is not
+/// created.
+#[test]
+fn fast_report_on_missing_store_dir_errors_and_creates_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let missing = dir.path().join("typo-store");
+    let err = coverage::fast_report(&missing).expect_err("missing store_dir must be an error");
+    assert!(
+        format!("{err:#}").contains("does not exist"),
+        "unclear error: {err:#}"
+    );
+    assert!(!missing.exists(), "coverage created the store dir");
+}
+
+/// F3: coverage never sweeps temps (a live writer may be mid-put).
+#[test]
+fn fast_report_does_not_sweep_temps() {
+    let dir = tempfile::tempdir().unwrap();
+    FsStore::open(dir.path()).unwrap();
+    let blob_tmp = dir.path().join("12.binpb.zst.tmp-1-1");
+    let wm_tmp = dir
+        .path()
+        .join("_metadata")
+        .join("watermarks")
+        .join("checkpoint_blob.json.tmp-1-2");
+    std::fs::write(&blob_tmp, b"inflight").unwrap();
+    std::fs::write(&wm_tmp, b"{").unwrap();
+
+    coverage::fast_report(dir.path()).unwrap();
+
+    assert!(blob_tmp.exists(), "coverage swept a blob temp");
+    assert!(wm_tmp.exists(), "coverage swept a watermark temp");
+}
+
+/// F3 through the CLI: `suix coverage` on a missing store_dir exits non-zero with a clear
+/// message and creates nothing.
+#[test]
+fn coverage_cli_on_missing_store_dir_exits_non_zero() {
+    let dir = tempfile::tempdir().unwrap();
+    let missing = dir.path().join("typo-store");
+    let cfg = dir.path().join("suix.toml");
+    std::fs::write(
+        &cfg,
+        format!(
+            "store_dir = {:?}\narchive_url = \"https://archive.invalid:443\"\nfullnode_url = \"https://fullnode.invalid:443\"\n",
+            missing.display().to_string()
+        ),
+    )
+    .unwrap();
+
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_suix"))
+        .args(["coverage", "--json", "--config"])
+        .arg(&cfg)
+        .output()
+        .unwrap();
+
+    assert!(!out.status.success(), "exit status {:?}", out.status);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("does not exist"),
+        "unclear message: {stderr}"
+    );
+    assert!(!missing.exists(), "coverage created the store dir");
+}
