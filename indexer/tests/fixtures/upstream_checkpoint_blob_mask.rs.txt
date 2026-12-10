@@ -1,0 +1,36 @@
+// vendored from MystenLabs/sui rev f396059cfb6f6515a7c11bba22166d1fe233f28b crates/sui-checkpoint-blob-indexer/src/handlers/checkpoint_blob.rs lines 39-72
+// re-vendor: git -C <sui checkout, e.g. ~/.cargo/git/checkouts/sui-*/<rev>> show <rev>:crates/sui-checkpoint-blob-indexer/src/handlers/checkpoint_blob.rs | sed -n 39,72p
+        static MASK: LazyLock<sui_rpc::field::FieldMaskTree> = LazyLock::new(|| {
+            FieldMask::from_paths([
+                rpc::v2::Checkpoint::path_builder().sequence_number(),
+                rpc::v2::Checkpoint::path_builder().summary().bcs().value(),
+                rpc::v2::Checkpoint::path_builder().signature().finish(),
+                rpc::v2::Checkpoint::path_builder().contents().bcs().value(),
+                rpc::v2::Checkpoint::path_builder()
+                    .transactions()
+                    .transaction()
+                    .bcs()
+                    .value(),
+                rpc::v2::Checkpoint::path_builder()
+                    .transactions()
+                    .effects()
+                    .bcs()
+                    .value(),
+                rpc::v2::Checkpoint::path_builder()
+                    .transactions()
+                    .effects()
+                    .unchanged_loaded_runtime_objects()
+                    .finish(),
+                rpc::v2::Checkpoint::path_builder()
+                    .transactions()
+                    .events()
+                    .bcs()
+                    .value(),
+                rpc::v2::Checkpoint::path_builder()
+                    .objects()
+                    .objects()
+                    .bcs()
+                    .value(),
+            ])
+            .into()
+        });
