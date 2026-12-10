@@ -215,12 +215,12 @@ impl Handler for ChunkPipeline {
 /// FsStore seen through one chunk's watermark key: `checkpoint_blob_bf` becomes
 /// `checkpoint_blob@bf-<lo>`. Pruning is off for chunks, so the pruner calls are refused.
 #[derive(Clone)]
-pub struct ChunkStore {
+struct ChunkStore {
     fs: FsStore,
     key: Arc<str>,
 }
 
-pub struct ChunkConnection {
+struct ChunkConnection {
     fs: FsConnection,
     key: Arc<str>,
 }

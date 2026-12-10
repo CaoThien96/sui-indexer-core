@@ -25,7 +25,7 @@ use crate::config::Config;
 use crate::store::FsStore;
 
 /// Top-level field of `rpc::v2::Checkpoint` holding the validator signature.
-pub const SIGNATURE_FIELD: u32 = 4;
+const SIGNATURE_FIELD: u32 = 4;
 
 /// Archive fetches in flight (plan.md Unit 3b; Unit 4w moves this to the throttle wrapper).
 const FETCH_PERMITS: usize = 2;
