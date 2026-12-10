@@ -1,6 +1,6 @@
 # sui-indexer-core: Unit 1 walking skeleton
 
-Project: sui-token-analytics | Run: sui-indexer-core-20261209 | Branch: eng/sui-indexer-core | Base: 3d7b937da265 | PR head: 5c1e0520ef87
+Project: sui-token-analytics | Run: sui-indexer-core-20261209 | Branch: eng/sui-indexer-core | Base: 3d7b937da265 | Code head: 5c1e0520ef87 (the PR adds only pr.md and run.log on top)
 
 ## Why
 Unit 1 of docs/plan.md is the greenfield walking skeleton: "one checkpoint in from the live stream, one file stored, one coverage answer out" (plan.md, Unit 1). It gives later units (offline read, backfill, stream control, disk cap) one working path to build on. docs/spec.md was approved at H2 (PR #3 merged 6de3bed; run log 2026-12-10T09:56:53+0700).
@@ -19,7 +19,7 @@ Rust crate `suix` in `indexer/` (22 files, +10,966 / -11 vs base). Per plan.md U
 - `.engineering/work/sui-indexer-core/`: pr.md and run.log (copied as-is up to the PR brief line 2026-12-10T11:57:51+0700). The verify reports are not in this PR: scope.sh release-ops flags them as outside the release-ops role. They are at /workspace/projects/sui-indexer-core/.engineering/work/sui-indexer-core/verify-report.md and verify-report-2.md.
 
 ## Verification
-Verified SHA: 38ac7e5cef30bdc03c57411e764cd991c52ef953 (verify-report-2.md). This PR head is 5c1e0520ef87, which is 38ac7e5 plus one docs-only commit (`git diff --stat 38ac7e5 HEAD`: docs/decisions.tsv, 2 insertions). Verifier verdict: **ISSUES (N1, N2 nits only)**; Eng Lead accepted the nits without fix round 2 (run.log 2026-12-10T11:57:51+0700). There is no "VERIFY PASS" line in run.log; the two VERIFY lines are ISSUES.
+Verified SHA: 38ac7e5cef30bdc03c57411e764cd991c52ef953 (verify-report-2.md). The code head of this PR is 5c1e0520ef87, which is 38ac7e5 plus one docs-only commit (`git diff --stat 38ac7e5 HEAD`: docs/decisions.tsv, 2 insertions). Verifier verdict: **ISSUES (N1, N2 nits only)**; Eng Lead accepted the nits without fix round 2 (run.log 2026-12-10T11:57:51+0700). There is no "VERIFY PASS" line in run.log; the two VERIFY lines are ISSUES.
 
 Evidence dir: /workspace/evidence-verify/sui-indexer-core-38ac7e5/ (mirrored in the verify worktree at .engineering/evidence/sui-indexer-core/verify-38ac7e5/). Evidence lines quoted from verify-report-2.md:
 - check.sh default: "check.sh default → PASS (gates SKIP, detached); cargo test 0 failed (7 coverage, 2 live_bytes, 7 store) — 01-check-default.txt"
