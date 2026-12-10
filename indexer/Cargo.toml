@@ -16,7 +16,6 @@ path = "src/main.rs"
 # All Mysten crates are pinned to one rev: tag mainnet-v1.85.3 (servers run 1.85.3, spec F1/F2).
 [dependencies]
 sui-indexer-alt-framework = { git = "https://github.com/MystenLabs/sui", rev = "f396059cfb6f6515a7c11bba22166d1fe233f28b", default-features = false }
-sui-checkpoint-blob-indexer = { git = "https://github.com/MystenLabs/sui", rev = "f396059cfb6f6515a7c11bba22166d1fe233f28b" }
 sui-types = { git = "https://github.com/MystenLabs/sui", rev = "f396059cfb6f6515a7c11bba22166d1fe233f28b" }
 # Same sui-rpc rev as the sui workspace at that tag.
 sui-rpc = { git = "https://github.com/MystenLabs/sui-rust-sdk.git", rev = "ac210c6e45dd687d25afb56d3c9ce0eead24a15d", features = ["unstable"] }
@@ -24,6 +23,7 @@ anyhow = "1.0.71"
 async-trait = "0.1.61"
 clap = { version = "4.4", features = ["derive"] }
 libc = "0.2"
+prost = "0.14"
 prometheus = "0.14"
 serde = { version = "1.0.144", features = ["derive"] }
 serde_json = "1.0.95"

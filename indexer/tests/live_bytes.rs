@@ -5,10 +5,10 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
 use std::sync::atomic::Ordering;
 
-use sui_checkpoint_blob_indexer::CheckpointBlob;
 use sui_indexer_alt_framework::pipeline::concurrent::Handler;
 use sui_indexer_alt_framework::store::Store;
 use suix::blob::BlobPipeline;
+use suix::blob::CheckpointBlob;
 use suix::store::FsStore;
 
 fn blob(seq: u64, fill: u8, len: usize) -> Option<CheckpointBlob> {
@@ -16,8 +16,7 @@ fn blob(seq: u64, fill: u8, len: usize) -> Option<CheckpointBlob> {
         sequence_number: seq,
         proto_bytes: (0..len)
             .map(|i| fill.wrapping_add((i % 7) as u8))
-            .collect::<Vec<u8>>()
-            .into(),
+            .collect::<Vec<u8>>(),
     })
 }
 

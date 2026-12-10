@@ -1,5 +1,5 @@
 //! `suix live` (spec Flow 1): an untasked framework Indexer on FsStore with one concurrent
-//! pipeline (stock blob processor). Streaming = full node (D8); ingestion and gap fill = archive.
+//! pipeline (copy of the stock blob mask). Streaming = full node (D8); ingestion and gap fill = archive.
 //! First start records L0 = full node tip in `_suix/state.json`; later starts resume from the
 //! committed watermark. Stops cleanly when free space drops below `live_min_free_bytes`.
 
