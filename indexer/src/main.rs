@@ -57,11 +57,6 @@ enum Cmd {
     Floor,
 }
 
-fn not_in_this_unit(name: &str) -> ExitCode {
-    eprintln!("suix {name}: not in this unit");
-    ExitCode::from(2)
-}
-
 #[tokio::main]
 async fn main() -> ExitCode {
     tracing_subscriber::fmt()
@@ -84,12 +79,17 @@ async fn main() -> ExitCode {
 
 async fn run(cli: Cli) -> anyhow::Result<ExitCode> {
     let load = || Config::load(&cli.config.clone().unwrap_or_else(Config::default_path));
+    let config = cli.config.as_deref();
     match cli.cmd {
         Cmd::Live => {
             suix::live::run(&load()?).await?;
             Ok(ExitCode::SUCCESS)
         }
-        Cmd::Coverage { audit: true, .. } => Ok(not_in_this_unit("coverage --audit")),
+        Cmd::Coverage {
+            audit: true,
+            json,
+            decode,
+        } => suix::audit::run(config, json, decode).await,
         Cmd::Coverage { json, .. } => {
             let cfg = load()?;
             let mut report = coverage::fast_report(&cfg.store_dir)?;
@@ -101,9 +101,9 @@ async fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             }
             Ok(ExitCode::SUCCESS)
         }
-        Cmd::Backfill => Ok(not_in_this_unit("backfill")),
-        Cmd::Read { .. } => Ok(not_in_this_unit("read")),
-        Cmd::VerifyChunk { .. } => Ok(not_in_this_unit("verify-chunk")),
-        Cmd::Floor => Ok(not_in_this_unit("floor")),
+        Cmd::Backfill => suix::backfill::run(config).await,
+        Cmd::Read { lo, hi } => suix::read::run(config, lo, hi).await,
+        Cmd::VerifyChunk { lo, hi } => suix::verify::run(config, lo, hi).await,
+        Cmd::Floor => suix::floor::run(config).await,
     }
 }

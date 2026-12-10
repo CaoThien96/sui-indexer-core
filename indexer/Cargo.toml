@@ -41,3 +41,7 @@ tempfile = "3.20.0"
 # Same h2 patch as the sui workspace at the pinned rev (stream reset fix).
 [patch.crates-io]
 h2 = { git = "https://github.com/nickvikeras/h2", rev = "44260b15da7d6cf15c241295a2d27917c157f4c8" }
+
+# Test-only fault injection (plan.md Unit 4); no extra dependencies.
+[features]
+fault = []
