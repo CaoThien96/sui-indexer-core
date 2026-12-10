@@ -9,10 +9,10 @@ phase: greenfield          # the human sets "active" once the walking skeleton P
 subprojects: ""
 infra: ""
 commands:            # one command each, exit non-zero on failure. Empty = skipped.
-  lint: ""
-  typecheck: ""
-  test: ""
-  build: ""
+  lint: "cd indexer && cargo clippy --all-targets -- -D warnings"
+  typecheck: "cd indexer && cargo check --all-targets"
+  test: "cd indexer && cargo test"
+  build: "cd indexer && cargo build --release"
   dev: ""
 caps:
   max_fix_rounds: 2           # fix rounds per task before a forced re-plan (round.sh counts)
