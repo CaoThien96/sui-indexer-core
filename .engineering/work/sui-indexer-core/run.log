@@ -1,0 +1,28 @@
+# run-log v1	run_id=sui-indexer-core-20261209	project=sui-token-analytics
+ts	node	from	to	status	round	sha	artifact	note
+2026-12-09T16:28:39+0700	INTAKE	eng-ba	eng-lead	done	0	6d9ed71df9b5		renamed from sui-token-analytics; intent 5b34fd89
+2026-12-09T18:03:01+0700	INTAKE	eng-ba	eng-lead	done	0	6d9ed71df9b5		intent edit: live run 72h->10min per Thien 18:02; sha ecc6dc9b; PR #2
+2026-12-09T18:04:38+0700	INTAKE	eng-ba	eng-lead	done	0	6d9ed71df9b5		intent edit: network cut 10->3min per Thien 18:04; sha 00f3a274; PR #2
+2026-12-09T18:06:32+0700	INTAKE	eng-ba	eng-lead	done	0	6d9ed71df9b5		intent edit: chunk 100k->10k per Thien 18:06; sha 5b263952; PR #2
+2026-12-09T20:42:41+0700	H1	human	eng-lead	approved	0	6989199ed4e0	docs/intent.md	PR #2 merged 2026-12-09 20:41 UTC+7, merge 6989199; guard approval APPROVED
+2026-12-09T20:42:54+0700	RESTATE	eng-lead	human	done	0	6989199ed4e0	.engineering/work/sui-indexer-core/restate.md	awaiting Thien confirm
+2026-12-09T20:47:52+0700	RESTATE	human	eng-lead	confirmed	0	6989199ed4e0		Thien 'Xác nhận' 2026-12-09 20:47 UTC+7
+2026-12-09T20:47:52+0700	BRIEF	eng-lead	eng-architect	sent	0	6989199ed4e0	.engineering/work/sui-indexer-core/briefs/01-DESIGN.md	DESIGN
+2026-12-09T20:57:29+0700	DESIGN	eng-architect	eng-lead	done	0	6989199ed4e0	docs/spec.md	spec 149/plan 78/decisions 12; risk_tier high, classes new-architecture,migration,security; architect scope PASS on own files; H2 PR #3 opened
+2026-12-09T22:25:04+0700	NOTE	human	eng-lead	done	0	6989199ed4e0		Thien answers 22:24: disk cap 50GB; live stop at near-full OK; floor UTC cp 68671061; simulated 429 test build OK. Sent to architect for spec revision
+2026-12-09T22:30:39+0700	DESIGN	eng-architect	eng-lead	done	0	6989199ed4e0	docs/spec.md	revision with Thien answers 22:24; PR #3 updated to 5a32d0c
+2026-12-10T09:56:53+0700	H2	human	eng-lead	approved	0	3d7b937da265		PR #3 merged 6de3bed + PR #4 status line 3d7b937; guard approval spec APPROVED
+2026-12-10T09:57:05+0700	BRIEF	eng-lead	eng-builder	sent	0	3d7b937da265	.engineering/work/sui-indexer-core/briefs/02-BUILD.md	BUILD
+2026-12-10T10:53:50+0700	BUILD	eng-builder	eng-lead	done	0	080c255215ee		Unit 1; builder reports check.sh --ci PASS, live 60s coverage 1 range hi-L0=1013; scope builder PASS (lead re-ran); added src/lib.rs; pushed by eng-lead
+2026-12-10T10:53:57+0700	BRIEF	eng-lead	eng-architect	sent	0	3d7b937da265	.engineering/work/sui-indexer-core/briefs/03-SIMPLIFY.md	SIMPLIFY
+2026-12-10T11:07:59+0700	SIMPLIFY	eng-architect	eng-lead	done	0	080c255215ee	.engineering/work/sui-indexer-core/simplify.md	1 item: drop unused bytes dep; keep lib.rs
+2026-12-10T11:07:59+0700	BRIEF	eng-lead	eng-builder	sent	0	3d7b937da265	.engineering/work/sui-indexer-core/briefs/04-BUILD.md	BUILD
+2026-12-10T11:09:32+0700	BUILD	eng-builder	eng-lead	done	0	c1d9f416686c		simplify applied by fresh builder (bytes dep removed); check.sh PASS; scope builder PASS
+2026-12-10T11:09:32+0700	BRIEF	eng-lead	eng-verifier	sent	0	3d7b937da265	.engineering/work/sui-indexer-core/briefs/05-VERIFY.md	VERIFY
+2026-12-10T11:31:36+0700	VERIFY	eng-verifier		ISSUES	0	c1d9f416686c	.engineering/work/sui-indexer-core/verify-report.md	done check + crash PASS; findings: verify skill stub, live_bytes drift, 3 nits
+2026-12-10T11:31:48+0700	BRIEF	eng-lead	eng-builder	sent	1	3d7b937da265	.engineering/work/sui-indexer-core/briefs/06-BUILD.md	BUILD
+2026-12-10T11:41:20+0700	BUILD	eng-builder	eng-lead	done	1	38ac7e5cef30		fix round 1: F1 verify skill, F2 live_bytes exact, F3 read-only coverage, F5 dep removed; F4 kept; check.sh PASS; scope PASS (lead re-ran); +.gitignore .engineering/evidence/
+2026-12-10T11:41:20+0700	BRIEF	eng-lead	eng-verifier	sent	1	3d7b937da265	.engineering/work/sui-indexer-core/briefs/07-VERIFY.md	VERIFY
+2026-12-10T11:57:04+0700	VERIFY	eng-verifier		ISSUES	1	38ac7e5cef30	.engineering/work/sui-indexer-core/verify-report-2.md	F1 F2 F3 F5 fixed and verified; nits only: N1 store_bytes stale while live down (doc'd, Unit 5 note), N2 spec.md:78 vs per-put fsync -> decisions.tsv row by architect; spec edit deferred (would void H2)
+2026-12-10T11:57:51+0700	NOTE	eng-lead	eng-lead	done	1	5c1e0520ef87		nits accepted without fix round 2; decisions.tsv rows N1/N2 by architect committed by lead (5c1e052)
+2026-12-10T11:57:51+0700	BRIEF	eng-lead	eng-release-ops	sent	1	3d7b937da265	.engineering/work/sui-indexer-core/briefs/08-PR.md	PR
