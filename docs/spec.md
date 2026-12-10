@@ -1,6 +1,6 @@
 # Spec: sui-indexer-core, durable raw-checkpoint indexer (from docs/intent.md 2026-12-09, origin/main 6989199)
 
-Status: draft for H2. Author: Eng Architect, 2026-12-09 UTC+7. Phase: greenfield (project.yaml), so this spec is short and Unit 1 is a walking skeleton.
+Status: for H2 (content merged in PR #3, 6de3bed). Author: Eng Architect, 2026-12-09 UTC+7. Phase: greenfield (project.yaml), so this spec is short and Unit 1 is a walking skeleton.
 Old draft for the superseded intent: /workspace/projects/.wip-sui-indexer-core-20261209/files/docs/spec.md (cited as "old spec Mxx" for measurements only).
 
 risk_tier: **high** (one-way stored format that later consumers will read; correctness is the product). project.yaml default is medium; this spec raises it.
