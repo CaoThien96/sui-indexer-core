@@ -155,17 +155,26 @@ impl Throttle {
 
     /// Record a 429: halve, or pause when already at 1.
     pub fn on_429(&self) {
+        self.back_off("429");
+    }
+
+    /// Record any other fetch error (not a 429, not a missing checkpoint): same back-off.
+    pub fn on_fetch_error(&self) {
+        self.back_off("error");
+    }
+
+    fn back_off(&self, reason: &'static str) {
         let mut s = self.state.lock().unwrap();
         s.clean = 0;
         if s.limit > 1 {
             let half = s.limit / 2;
-            s.set(half, "429");
+            s.set(half, reason);
         } else {
             let now = Instant::now();
             if s.pause_left(now).is_none() {
                 s.pause_until = Some(now + self.pause);
                 info!(
-                    "streams=1 reason=429 paused_secs={}",
+                    "streams=1 reason={reason} paused_secs={}",
                     self.pause.as_secs_f64()
                 );
             }
@@ -237,6 +246,7 @@ impl Throttle {
         match &r {
             Ok(_) => self.on_clean(),
             Err(e) if is_429(e) => self.on_429(),
+            Err(CheckpointError::Fetch(_)) => self.on_fetch_error(),
             Err(_) => {}
         }
         r
@@ -264,10 +274,6 @@ pub struct Throttled<C> {
 impl<C> Throttled<C> {
     pub fn new(inner: C, throttle: Arc<Throttle>) -> Self {
         Self { inner, throttle }
-    }
-
-    pub fn throttle(&self) -> &Arc<Throttle> {
-        &self.throttle
     }
 }
 

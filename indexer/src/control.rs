@@ -1,4 +1,4 @@
-//! control.toml (plan.md Unit 4, D10): runtime knobs re-read every 10 s without a restart.
+//! control.toml (plan.md Unit 4, D10): runtime knobs re-read every 5 s without a restart.
 //!
 //! Keys: `max_streams` (ceiling under max_streams_cap), `paused`, and the test-build keys
 //! `fault_429_secs` and `fault_slow_write_ms` (parsed always, acted on only with `--features fault`).
@@ -13,7 +13,7 @@ use tokio::sync::watch;
 use tracing::warn;
 
 /// How often [`watch`] re-reads control.toml.
-pub const POLL_INTERVAL: Duration = Duration::from_secs(10);
+pub const POLL_INTERVAL: Duration = Duration::from_secs(5);
 
 #[derive(Deserialize, Debug, Clone, Default, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]

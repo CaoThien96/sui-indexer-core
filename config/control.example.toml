@@ -1,0 +1,16 @@
+# suix runtime control file (no secrets). Copy next to your suix.toml as control.toml
+# (the path is control_path in suix.toml). It is re-read every 5 s; no restart needed.
+# A change applies within 10 s. A file that fails to parse keeps the last good values.
+
+# Stream ceiling: at most this many archive fetches at once. Never above max_streams_cap
+# in suix.toml. Leave it out to use max_streams_cap.
+# max_streams = 4
+
+# true = start no new fetch (fetches already running finish).
+paused = false
+
+# Test build only (cargo build --features fault); parsed always, acted on only there.
+# Answer every archive fetch with a 429 for this many seconds from when the value is first seen.
+# fault_429_secs = 120
+# Sleep this long (milliseconds) before each blob write.
+# fault_slow_write_ms = 3000

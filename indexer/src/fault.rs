@@ -89,13 +89,6 @@ impl Fault {
     }
 }
 
-/// The injected error: the shape the archive returned under load (old spec M6).
-pub fn injected_429() -> CheckpointError {
-    CheckpointError::Fetch(anyhow::anyhow!(
-        "status: Unavailable, message: \"HTTP status client error (429 Too Many Requests)\" (fault injected)"
-    ))
-}
-
 /// Wraps the archive client; during a 429 burst it fails fetches without calling the inner client.
 /// Put it inside [`crate::throttle::Throttled`] so the throttle sees the 429s.
 pub struct FaultClient<C> {
@@ -117,7 +110,10 @@ impl<C: IngestionClientTrait> IngestionClientTrait for FaultClient<C> {
 
     async fn checkpoint(&self, checkpoint: u64) -> CheckpointResult {
         if self.fault.in_429_burst() {
-            return Err(injected_429());
+            // The injected error: the shape the archive returned under load (old spec M6).
+            return Err(CheckpointError::Fetch(anyhow::anyhow!(
+                "status: Unavailable, message: \"HTTP status client error (429 Too Many Requests)\" (fault injected)"
+            )));
         }
         self.inner.checkpoint(checkpoint).await
     }

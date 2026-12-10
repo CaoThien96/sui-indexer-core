@@ -25,6 +25,8 @@ use suix::throttle::Throttled;
 enum Step {
     Ok,
     TooMany,
+    /// Any other fetch failure (spec C5-A: halve on any 429 or fetch error).
+    FetchError,
 }
 
 /// Mock archive client: every fetch sleeps `latency`, then answers the next scripted step
@@ -88,6 +90,9 @@ impl IngestionClientTrait for Mock {
             // The shape old spec M6 saw from the archive: gRPC Unavailable carrying an HTTP 429.
             Step::TooMany => Err(CheckpointError::Fetch(anyhow::anyhow!(
                 "status: Unavailable, message: \"HTTP status client error (429 Too Many Requests)\""
+            ))),
+            Step::FetchError => Err(CheckpointError::Fetch(anyhow::anyhow!(
+                "error sending request: connection reset by peer"
             ))),
         }
     }
@@ -193,15 +198,15 @@ async fn control_8_to_2_takes_effect_within_10_s() {
     let mut f = std::fs::File::create(&path).unwrap();
     f.write_all(b"max_streams = 2\n").unwrap();
     drop(f);
-    // control.rs re-reads every 10 s, so the new ceiling lands at most one poll after the write
-    // (plus scheduling slack); running fetches then finish within one fetch latency (50 ms).
+    // control.rs re-reads every 5 s, so the new ceiling lands within 10 s of the write (spec C5-A);
+    // running fetches then finish within one fetch latency (50 ms).
     let written = Instant::now();
     let took = wait_until(Duration::from_secs(12), || throttle.limit() == 2)
         .await
         .expect("control 2 never took effect");
     assert!(
-        took <= control::POLL_INTERVAL + Duration::from_millis(150),
-        "control 2 took {took:?}, more than 10 s"
+        took < Duration::from_secs(10),
+        "control 2 took {took:?}, not within 10 s"
     );
     assert!(
         wait_until(Duration::from_millis(500), || mock.now() <= 2)
@@ -255,6 +260,41 @@ async fn a_429_halves_concurrency() {
     let _ = client.checkpoint(1).await;
     let _ = client.checkpoint(2).await;
     assert_eq!(throttle.limit(), 2);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn any_fetch_error_halves_concurrency() {
+    let mock = Mock::new(0, vec![Step::FetchError]);
+    let throttle = Throttle::new(8, 8);
+    let client = Throttled::new(mock.clone(), throttle.clone());
+    assert!(
+        client.checkpoint(1).await.is_err(),
+        "the error is passed through for the framework to retry"
+    );
+    assert_eq!(throttle.limit(), 4, "a non-429 fetch error halves too");
+
+    // A checkpoint that is not there yet is the live tip, not a failing fetch: no change.
+    let throttle = Throttle::new(8, 8);
+    let client = Throttled::new(MockNotFound, throttle.clone());
+    assert!(client.checkpoint(1).await.is_err());
+    assert_eq!(throttle.limit(), 8, "NotFound is not a fetch error");
+}
+
+struct MockNotFound;
+
+#[async_trait]
+impl IngestionClientTrait for MockNotFound {
+    async fn chain_id(&self) -> anyhow::Result<ChainIdentifier> {
+        Ok(ChainIdentifier::default())
+    }
+
+    async fn checkpoint(&self, _checkpoint: u64) -> CheckpointResult {
+        Err(CheckpointError::NotFound)
+    }
+
+    async fn latest_checkpoint_number(&self) -> anyhow::Result<u64> {
+        Ok(0)
+    }
 }
 
 #[tokio::test]
@@ -372,6 +412,14 @@ fn control_file_parses_every_key_and_a_missing_file_is_default() {
         control::read(&path).is_err(),
         "a typo is an error, not ignored"
     );
+}
+
+#[test]
+fn the_example_control_file_parses() {
+    let path =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../config/control.example.toml");
+    assert!(path.exists(), "config/control.example.toml is missing");
+    control::read(&path).expect("config/control.example.toml parses via control::read");
 }
 
 #[cfg(feature = "fault")]
