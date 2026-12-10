@@ -1,0 +1,11 @@
+# Build C dependencies for the baseline x86-64 ISA, matching Rust's x86_64-unknown-linux-gnu
+# target (target features fxsr, sse, sse2).
+#
+# Why: GitHub's ubuntu-26.04 runner installs the amd64v3 package variant, so its gcc defaults to
+# -march=x86-64-v3 and predefines __AVX2__ (actions/runner-images#15409).
+# mysten-mldsa-native-rs (via sui-types/fastcrypto) refuses to compile its runtime-dispatched C with
+# __AVX2__ defined (src/single_level_x86_64.c:31). The cc crate appends CFLAGS_<target> after its
+# own flags, so this -march wins over the compiler's built-in default. On a baseline gcc (Debian,
+# macOS clang) it changes nothing; other targets (aarch64-apple-darwin) do not read this key.
+[env]
+CFLAGS_x86_64_unknown_linux_gnu = "-march=x86-64"
