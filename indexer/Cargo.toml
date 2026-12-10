@@ -1,0 +1,43 @@
+[package]
+name = "suix"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Durable raw-checkpoint indexer for Sui mainnet (sui-indexer-core)"
+
+[lib]
+name = "suix"
+path = "src/lib.rs"
+
+[[bin]]
+name = "suix"
+path = "src/main.rs"
+
+# All Mysten crates are pinned to one rev: tag mainnet-v1.85.3 (servers run 1.85.3, spec F1/F2).
+[dependencies]
+sui-indexer-alt-framework = { git = "https://github.com/MystenLabs/sui", rev = "f396059cfb6f6515a7c11bba22166d1fe233f28b", default-features = false }
+sui-types = { git = "https://github.com/MystenLabs/sui", rev = "f396059cfb6f6515a7c11bba22166d1fe233f28b" }
+# Same sui-rpc rev as the sui workspace at that tag.
+sui-rpc = { git = "https://github.com/MystenLabs/sui-rust-sdk.git", rev = "ac210c6e45dd687d25afb56d3c9ce0eead24a15d", features = ["unstable"] }
+anyhow = "1.0.71"
+async-trait = "0.1.61"
+clap = { version = "4.4", features = ["derive"] }
+libc = "0.2"
+prost = "0.14"
+prometheus = "0.14"
+serde = { version = "1.0.144", features = ["derive"] }
+serde_json = "1.0.95"
+tokio = { version = "=1.54.1", features = ["full"] }
+toml = "0.7.4"
+tracing = "0.1.37"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+zstd = "0.13.2"
+
+[dev-dependencies]
+sui-indexer-alt-object-store = { git = "https://github.com/MystenLabs/sui", rev = "f396059cfb6f6515a7c11bba22166d1fe233f28b" }
+object_store = "0.13.0"
+tempfile = "3.20.0"
+
+# Same h2 patch as the sui workspace at the pinned rev (stream reset fix).
+[patch.crates-io]
+h2 = { git = "https://github.com/nickvikeras/h2", rev = "44260b15da7d6cf15c241295a2d27917c157f4c8" }

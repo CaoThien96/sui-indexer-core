@@ -1,0 +1,109 @@
+//! suix CLI. Every subcommand from the plan exists; ones built in later units exit 2.
+
+use std::path::PathBuf;
+use std::process::ExitCode;
+
+use clap::Parser;
+use clap::Subcommand;
+use suix::config::Config;
+use suix::coverage;
+
+#[derive(Parser, Debug)]
+#[command(
+    name = "suix",
+    about = "Durable raw-checkpoint indexer for Sui mainnet"
+)]
+struct Cli {
+    /// Config file. Default: ./suix.toml, config/suix.toml, then config/suix.example.toml.
+    #[arg(long, global = true)]
+    config: Option<PathBuf>,
+
+    #[command(subcommand)]
+    cmd: Cmd,
+}
+
+#[derive(Subcommand, Debug)]
+enum Cmd {
+    /// Follow mainnet from L0 onward (full node stream, archive gap fill).
+    Live,
+    /// Fill [floor, L0 - 1] newest to oldest in chunks (Unit 3).
+    Backfill,
+    /// Stored and missing ranges, bytes and lag.
+    Coverage {
+        #[arg(long)]
+        json: bool,
+        /// Check files on disk (Unit 2).
+        #[arg(long)]
+        audit: bool,
+        /// With --audit: decode and digest-check each file (Unit 2).
+        #[arg(long, requires = "audit")]
+        decode: bool,
+    },
+    /// Offline decode and digest chain check (Unit 2).
+    Read {
+        #[arg(long)]
+        lo: u64,
+        #[arg(long)]
+        hi: u64,
+    },
+    /// Re-fetch a chunk from the archive and compare bytes (Unit 3).
+    VerifyChunk {
+        #[arg(long)]
+        lo: u64,
+        #[arg(long)]
+        hi: u64,
+    },
+    /// Find the first checkpoint at or after floor_time (Unit 3).
+    Floor,
+}
+
+fn not_in_this_unit(name: &str) -> ExitCode {
+    eprintln!("suix {name}: not in this unit");
+    ExitCode::from(2)
+}
+
+#[tokio::main]
+async fn main() -> ExitCode {
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
+        )
+        .with_writer(std::io::stderr)
+        .init();
+
+    let cli = Cli::parse();
+    match run(cli).await {
+        Ok(code) => code,
+        Err(e) => {
+            eprintln!("error: {e:#}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+async fn run(cli: Cli) -> anyhow::Result<ExitCode> {
+    let load = || Config::load(&cli.config.clone().unwrap_or_else(Config::default_path));
+    match cli.cmd {
+        Cmd::Live => {
+            suix::live::run(&load()?).await?;
+            Ok(ExitCode::SUCCESS)
+        }
+        Cmd::Coverage { audit: true, .. } => Ok(not_in_this_unit("coverage --audit")),
+        Cmd::Coverage { json, .. } => {
+            let cfg = load()?;
+            let mut report = coverage::fast_report(&cfg.store_dir)?;
+            coverage::add_fullnode_lag(&mut report, &cfg.fullnode_url).await;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&report)?);
+            } else {
+                coverage::print_text(&report);
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+        Cmd::Backfill => Ok(not_in_this_unit("backfill")),
+        Cmd::Read { .. } => Ok(not_in_this_unit("read")),
+        Cmd::VerifyChunk { .. } => Ok(not_in_this_unit("verify-chunk")),
+        Cmd::Floor => Ok(not_in_this_unit("floor")),
+    }
+}

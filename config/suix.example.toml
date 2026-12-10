@@ -1,0 +1,18 @@
+# suix example config (no secrets). Copy to config/suix.toml and edit.
+# Relative paths are relative to this file; a leading ~/ means your home directory.
+# Sizes are decimal bytes (1 GB = 1_000_000_000).
+
+store_dir = "~/suix-store"
+archive_url = "https://archive.mainnet.sui.io:443"
+fullnode_url = "https://fullnode.mainnet.sui.io:443"
+floor_time = "2024-10-14T00:00:00Z"   # UTC, decided by Thien 2026-12-09 (cp 68,671,061)
+
+max_streams_cap = 8
+start_streams = 4
+
+store_max_bytes = 50_000_000_000      # total cap; live stops here (D9)
+backfill_max_bytes = 47_000_000_000   # backfill stops here
+min_free_bytes = 7_000_000_000        # backfill stops below this free space
+live_min_free_bytes = 5_000_000_000   # live stops below this free space
+
+control_path = "control.toml"
