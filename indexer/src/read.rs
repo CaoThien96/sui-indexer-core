@@ -180,6 +180,23 @@ impl ReadReport {
     }
 }
 
+/// Previous-digest link of checkpoint `n` (which passed its own checks, `c`) to `prev`, the last
+/// checkpoint before it that passed. `None` when there is no link to check (`prev` is missing or
+/// not n - 1); `Some(None)` when the link holds; `Some(Some(reason))` when it is broken.
+pub(crate) fn link_check(
+    prev: Option<(u64, CheckpointDigest)>,
+    n: u64,
+    c: &Checked,
+) -> Option<Option<String>> {
+    match prev {
+        Some((p, d)) if p + 1 == n => Some(
+            (c.previous_digest != Some(d))
+                .then(|| format!("previous_digest does not match cp {p}")),
+        ),
+        _ => None,
+    }
+}
+
 /// Reads and checks every checkpoint in [lo, hi] from the store directory `root`.
 pub fn read_range(root: &Path, lo: u64, hi: u64) -> anyhow::Result<ReadReport> {
     anyhow::ensure!(lo <= hi, "--lo {lo} is above --hi {hi}");
@@ -215,16 +232,10 @@ pub fn read_range(root: &Path, lo: u64, hi: u64) -> anyhow::Result<ReadReport> {
         match check_file(&path, compressed, n) {
             Ok(c) => {
                 report.digest_ok += 1;
-                if let Some((p, d)) = prev
-                    && p + 1 == n
-                {
-                    if c.previous_digest == Some(d) {
-                        report.link_ok += 1;
-                    } else {
-                        report
-                            .failures
-                            .push((n, format!("previous_digest does not match cp {p}")));
-                    }
+                match link_check(prev, n, &c) {
+                    Some(None) => report.link_ok += 1,
+                    Some(Some(reason)) => report.failures.push((n, reason)),
+                    None => {}
                 }
                 prev = Some((n, c.digest));
             }
@@ -237,7 +248,7 @@ pub fn read_range(root: &Path, lo: u64, hi: u64) -> anyhow::Result<ReadReport> {
     Ok(report)
 }
 
-fn config_path(config: Option<&Path>) -> PathBuf {
+pub(crate) fn config_path(config: Option<&Path>) -> PathBuf {
     config
         .map(Path::to_path_buf)
         .unwrap_or_else(Config::default_path)
@@ -264,8 +275,4 @@ pub async fn run(config: Option<&Path>, lo: u64, hi: u64) -> anyhow::Result<Exit
     } else {
         ExitCode::from(1)
     })
-}
-
-pub(crate) fn load_config(config: Option<&Path>) -> anyhow::Result<Config> {
-    Config::load(&config_path(config))
 }

@@ -10,10 +10,11 @@ use std::process::ExitCode;
 use serde::Serialize;
 use sui_types::digests::CheckpointDigest;
 
+use crate::config::Config;
 use crate::coverage::fast_report;
 use crate::read::PLAIN_SUFFIX;
 use crate::read::check_file;
-use crate::read::load_config;
+use crate::read::config_path;
 use crate::read::scan_dir;
 use crate::store::BLOB_SUFFIX;
 use crate::store::FsStore;
@@ -117,15 +118,10 @@ pub fn audit(root: &Path, decode: bool) -> anyhow::Result<AuditReport> {
             d.decoded += 1;
             match check_file(&root.join(name), compressed, n) {
                 Ok(c) => {
-                    if let Some((p, digest)) = prev
-                        && p + 1 == n
-                    {
-                        if c.previous_digest == Some(digest) {
-                            d.link_ok += 1;
-                        } else {
-                            d.link_failures
-                                .push((n, format!("previous_digest does not match cp {p}")));
-                        }
+                    match crate::read::link_check(prev, n, &c) {
+                        Some(None) => d.link_ok += 1,
+                        Some(Some(reason)) => d.link_failures.push((n, reason)),
+                        None => {}
                     }
                     prev = Some((n, c.digest));
                 }
@@ -156,7 +152,7 @@ pub fn audit(root: &Path, decode: bool) -> anyhow::Result<AuditReport> {
 /// failures; 1 otherwise. Temps and strays are reported, not failures (a running writer may be
 /// mid-put).
 pub async fn run(config: Option<&Path>, json: bool, decode: bool) -> anyhow::Result<ExitCode> {
-    let cfg = load_config(config)?;
+    let cfg = Config::load(&config_path(config))?;
     let store = FsStore::open_read_only(&cfg.store_dir)?;
     let report = audit(store.root(), decode)?;
     if json {
