@@ -23,7 +23,6 @@ sui-types = { git = "https://github.com/MystenLabs/sui", rev = "f396059cfb6f6515
 sui-rpc = { git = "https://github.com/MystenLabs/sui-rust-sdk.git", rev = "ac210c6e45dd687d25afb56d3c9ce0eead24a15d", features = ["unstable"] }
 anyhow = "1.0.71"
 async-trait = "0.1.61"
-bytes = "1.11.1"
 clap = { version = "4.4", features = ["derive"] }
 libc = "0.2"
 prometheus = "0.14"
