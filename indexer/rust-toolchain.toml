@@ -1,0 +1,4 @@
+# Same toolchain as the pinned Mysten rev (sui mainnet-v1.85.3, rust-toolchain.toml).
+[toolchain]
+channel = "1.98.1"
+components = ["clippy", "rustfmt"]
