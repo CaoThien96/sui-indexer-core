@@ -4,14 +4,17 @@
 # the guard blocks direct writes. Every line comes from this script.
 #
 # Usage:
-#   runlog.sh add <slug> <NODE> <STATUS> [--from R] [--to R] [--sha S] [--artifact P] [--note T]
-#   runlog.sh brief <slug> --node N --from R --to R --input "paths" --done "check" [--note T]
+#   runlog.sh add <slug> <NODE> <STATUS> [--unit U] [--from R] [--to R] [--sha S] [--artifact P] [--note T]
+#   runlog.sh brief <slug> --node N [--unit U] --from R --to R --input "paths" --done "check" [--note T]
 #        writes .engineering/work/<slug>/briefs/NN-<NODE>.md with the six-field header and logs it
 #   runlog.sh resume <slug>        where the task stands and the next step, after a lost context
 #   runlog.sh incident <slug> <note>   a defect found after merge: logged, and autonomy drops to L0
 #   runlog.sh revert <slug> <sha|PR> [note]   a merged change of this task was reverted (counts in stats)
 #   runlog.sh stats [--since DATE]     numbers from the logs only, plus what they allow
 #   runlog.sh catchup [--since TS]     morning summary after unattended runs: what moved, what needs the human
+#   runlog.sh path <slug>          the ledger: <primary worktree>/.engineering/work/<slug>/run.log
+#   runlog.sh sync <slug>          copy the ledger over this worktree's copy (refused, exit 64, if it diverged)
+# Unit: --unit, else ENG_UNIT, else "task". v2 logs: column 6 is <unit>:<n> on unit-scoped lines, - on task-level lines.
 # INTAKE: eng-ba logs `INTAKE done --from eng-ba --to eng-lead` when intent.md is ready; the skip path logs `INTAKE skipped --from human --to eng-lead --note "<why>"`.
 # NODE: INTAKE INTENT H1 RESTATE DESIGN H2 BUILD SIMPLIFY VERIFY REPLAN PR H3 MERGE WATCH INCIDENT REVERT ESCALATE LEARN NOTE BRIEF
 # VERIFY status: PASS | ISSUES | BLOCKED. VERIFY PASS needs --artifact: the runtime evidence report (a file).
@@ -19,16 +22,41 @@
 set -u
 root=$(git rev-parse --show-toplevel 2>/dev/null || pwd)
 cfg="$root/.engineering/project.yaml"
-nodes=" INTAKE INTENT H1 RESTATE DESIGN H2 BUILD SIMPLIFY VERIFY REPLAN PR H3 MERGE WATCH INCIDENT REVERT ESCALATE LEARN NOTE BRIEF "
+nodes=" INTAKE INTENT H1 RESTATE DESIGN H2 BUILD SIMPLIFY VERIFY REPLAN PR H3 MERGE WATCH INCIDENT REVERT ESCALATE LEARN NOTE BRIEF ROUND CHECK "
 die() { echo "runlog.sh: $*" >&2; exit 64; }
 slug_ok() { case "$1" in ""|*[!A-Za-z0-9._-]*) die "task slug may use letters, digits, . _ - only";; esac; }
 clean() { printf '%s' "$1" | tr '\t\n\r' '   '; }
 project() { v=$(sed -n 's/^name: *//p' "$cfg" 2>/dev/null | head -1); echo "${v:-$(basename "$root")}"; }
-logfile() { echo "$root/.engineering/work/$1/run.log"; }
+primary() { # the primary worktree holds the ledger; fall back to this root when it has no .engineering/ (bare clones)
+  p=$(git -C "$root" worktree list --porcelain 2>/dev/null | sed -n 's/^worktree //p' | head -1)
+  if [ -n "$p" ] && [ -d "$p/.engineering" ]; then echo "$p"; else echo "$root"; fi
+}
+logfile() { echo "$(primary)/.engineering/work/$1/run.log"; }
+unit_of() { # explicit unit, else ENG_UNIT, else task; invalid -> exit 64 naming the value
+  u=$1; [ -n "$u" ] || u=${ENG_UNIT:-}; [ -n "$u" ] || u=task
+  [[ $u =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,23}$ ]] || die "invalid unit '$u' (letters, digits, . _ -; 1-24 chars)"
+  echo "$u"
+}
+scoped() { # node status note: unit-scoped line?
+  case $1 in BUILD|VERIFY|CHECK|ROUND|REPLAN|ESCALATE) return 0;; BRIEF) case $3 in BUILD|VERIFY) return 0;; esac;; esac
+  return 1
+}
+cutover_if_needed() { # slug node status note: first unit-scoped write to a v1 log without cutover
+  l=$(logfile "$1"); [ -f "$l" ] || return 0
+  head -1 "$l" | grep -q '^# run-log v1' || return 0
+  scoped "$2" "$3" "$4" || return 0
+  "$root/.engineering/round.sh" "$1" --cutover || exit 64
+}
+gate_build() { # slug unit: refuse BUILD work while the unit has an uncounted failure
+  [ -x "$root/.engineering/round.sh" ] || return 0
+  msg=$("$root/.engineering/round.sh" "$1" --gate --unit "$2" 2>&1 >/dev/null); rc=$?
+  if [ $rc -eq 6 ]; then printf '%s\n' "$msg" >&2; exit 6; fi
+  [ $rc -eq 0 ] || { printf '%s\n' "$msg" >&2; exit $rc; }
+}
 ensure() { # slug
-  d="$root/.engineering/work/$1"; mkdir -p "$d"; l=$(logfile "$1")
+  l=$(logfile "$1"); d=$(dirname "$l"); mkdir -p "$d"
   if [ ! -f "$l" ]; then
-    printf '# run-log v1\trun_id=%s-%s\tproject=%s\n' "$1" "$(date +%Y%m%d)" "$(project)" > "$l"
+    printf '# run-log v2\trun_id=%s-%s\tproject=%s\n' "$1" "$(date +%Y%m%d)" "$(project)" > "$l"
     printf 'ts\tnode\tfrom\tto\tstatus\tround\tsha\tartifact\tnote\n' >> "$l"
   fi
 }
@@ -41,38 +69,51 @@ add() { # slug node status [opts]
   slug_ok "$slug"
   case "$nodes" in *" $node "*) ;; *) die "unknown node $node (use one of:$nodes)";; esac
   case "$status" in ""|*[!A-Za-z0-9_-]*) die "status is one word (PASS, ISSUES, BLOCKED, done, start, human, auto...)";; esac
-  from="" to="" sha="" art="" note=""
+  from="" to="" sha="" art="" note="" unit=""
   while [ $# -gt 0 ]; do
     case $1 in
       --from) from=$2; shift 2 ;; --to) to=$2; shift 2 ;; --sha) sha=$2; shift 2 ;;
-      --artifact) art=$2; shift 2 ;; --note) note=$2; shift 2 ;; *) die "unknown option $1" ;;
+      --artifact) art=$2; shift 2 ;; --note) note=$2; shift 2 ;; --unit) [ $# -ge 2 ] || die "--unit needs a value"; unit=$2; shift 2 ;;
+      *) die "unknown option $1" ;;
     esac
   done
+  unit=$(unit_of "$unit") || exit 64
+  case $node in
+    ROUND) [ "${RUNLOG_WRITER:-}" = round ] || die "ROUND lines are written only by round.sh (run round.sh $slug --unit $unit)" ;;
+    CHECK) [ "${RUNLOG_WRITER:-}" = check ] || die "CHECK lines are written only by check.sh" ;;
+  esac
   [ -n "$sha" ] || sha=$(git -C "$root" rev-parse --short=12 HEAD 2>/dev/null || echo none)
   if [ "$node:$status" = VERIFY:PASS ]; then  # done means runtime evidence, not a diff
     [ -n "$art" ] || die "VERIFY PASS needs --artifact <evidence report>: what ran, at which SHA, its output and evidence paths"
     [ -f "$root/$art" ] || [ -f "$art" ] || die "VERIFY PASS evidence $art not found"
   fi
   ensure "$slug"
+  [ "$node" = BUILD ] && gate_build "$slug" "$unit"
+  cutover_if_needed "$slug" "$node" "$status" "$note"
+  c6=$("$root/.engineering/round.sh" "$slug" --col6 "$node" "$status" "$note" --unit "$unit" 2>/dev/null) || c6=$(round_now "$slug")
   printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$(date +%Y-%m-%dT%H:%M:%S%z)" "$node" "$(clean "$from")" "$(clean "$to")" \
-    "$status" "$(round_now "$slug")" "$(clean "$sha")" "$(clean "$art")" "$(clean "$note")" >> "$(logfile "$slug")"
+    "$status" "$c6" "$(clean "$sha")" "$(clean "$art")" "$(clean "$note")" >> "$(logfile "$slug")"
   echo "logged $slug $node $status"
 }
 
 brief() {
   slug=$1; shift; slug_ok "$slug"
-  node="" from="" to="" input="" done_when="" note=""
+  node="" from="" to="" input="" done_when="" note="" unit="" uset=0
   while [ $# -gt 0 ]; do
     case $1 in
       --node) node=$2; shift 2 ;; --from) from=$2; shift 2 ;; --to) to=$2; shift 2 ;;
       --input) input=$2; shift 2 ;; --done) done_when=$2; shift 2 ;; --note) note=$2; shift 2 ;;
+      --unit) [ $# -ge 2 ] || die "--unit needs a value"; unit=$2; uset=1; shift 2 ;;
       *) die "unknown option $1" ;;
     esac
   done
   for v in node from to input done_when; do eval "[ -n \"\${$v}\" ]" || die "brief needs --${v%_when}"; done
   case "$nodes" in *" $node "*) ;; *) die "unknown node $node";; esac
+  case $node in ROUND|CHECK) die "$node lines are written only by round.sh or check.sh";; esac
+  unit=$(unit_of "$unit") || exit 64; [ "$unit" != task ] && uset=1
   ensure "$slug"
-  d="$root/.engineering/work/$slug/briefs"; mkdir -p "$d"
+  [ "$node" = BUILD ] && gate_build "$slug" "$unit"
+  d="$(dirname "$(logfile "$slug")")/briefs"; mkdir -p "$d"
   n=$(find "$d" -name '*.md' | wc -l | tr -d ' '); n=$(printf '%02d' $((n + 1)))
   out="$d/$n-$node.md"
   base=$(git -C "$root" rev-parse --short=12 HEAD 2>/dev/null || echo none)
@@ -87,13 +128,17 @@ brief() {
     echo
     echo "Base SHA: $base (scope check: .engineering/scope.sh <role> --base $base --slug $slug)"
     echo "Rounds: $rounds"
+    if [ $uset = 1 ]; then
+      echo "Unit: $unit"
+      echo "Check: ENG_ROLE=builder ENG_UNIT=$unit .engineering/check.sh"
+    fi
     echo "Branch: $(sed -n 's/^  branch_prefix: *//p' "$cfg" 2>/dev/null | head -1 | tr -d '"')${slug:+$slug}"
     [ -n "$note" ] && { echo; echo "$note"; }
     echo
     echo "Start fresh: read the INPUT files, not a previous chat. Reply first line:"
     echo "$(project) | $(run_id "$slug") | $node | PASS | ISSUES | BLOCKED"
   } > "$out"
-  add "$slug" BRIEF sent --from "$from" --to "$to" --artifact "${out#"$root"/}" --note "$node" >/dev/null
+  add "$slug" BRIEF sent --from "$from" --to "$to" --artifact "${out#"$root"/}" --note "$node" --unit "$unit" >/dev/null
   cat "$out"
   echo "(brief saved: ${out#"$root"/})"
 }
@@ -131,6 +176,18 @@ resume() {
     *) next="read the last brief and artifacts" ;;
   esac
   echo "Next: $next"
+}
+
+sync() { # slug: copy the ledger over this worktree's copy only if the copy is a prefix of the ledger
+  slug=$1; slug_ok "$slug"
+  l=$(logfile "$slug"); c="$root/.engineering/work/$slug/run.log"
+  [ -f "$l" ] || die "no ledger for $slug ($l)"
+  [ "$l" -ef "$c" ] && { echo "sync $slug: this is the ledger"; return 0; }
+  if [ -f "$c" ]; then
+    n=$(wc -l < "$c" | tr -d ' ')
+    if ! head -n "$n" "$l" | cmp -s - "$c"; then die "sync $slug: this worktree's run log diverged from the ledger; a human decides"; fi
+  fi
+  mkdir -p "$(dirname "$c")"; cp "$l" "$c"; echo "sync $slug: copied the ledger into this worktree"
 }
 
 incident() {
@@ -248,6 +305,8 @@ case $cmd in
   add) [ $# -ge 3 ] || die "usage: runlog.sh add <slug> <NODE> <STATUS> [options]"; add "$@" ;;
   brief) [ $# -ge 1 ] || die "usage: runlog.sh brief <slug> --node N --from R --to R --input P --done C"; brief "$@" ;;
   resume) [ $# -ge 1 ] || die "usage: runlog.sh resume <slug>"; resume "$1" ;;
+  path) [ $# -ge 1 ] || die "usage: runlog.sh path <slug>"; slug_ok "$1"; logfile "$1" ;;
+  sync) [ $# -ge 1 ] || die "usage: runlog.sh sync <slug>"; sync "$1" ;;
   incident) [ $# -ge 1 ] || die "usage: runlog.sh incident <slug> <note>"; incident "$@" ;;
   revert) [ $# -ge 2 ] || die "usage: runlog.sh revert <slug> <sha|PR> [note]"; revert "$@" ;;
   catchup) catchup "$@" ;;

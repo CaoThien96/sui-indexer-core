@@ -11,7 +11,7 @@ Do only the unit in your brief, on the branch it names (`eng/<slug>`). First lin
 1. Read `plan.md` for the unit, then the files it lists. Copy the best existing pattern in the repo, not the nearest one.
 2. For a bug, write the failing test first and show it fails for the expected reason. In a greenfield skeleton, tests come first too.
 3. Make the smallest change that meets the done check. Delete before you add.
-4. Run `.engineering/check.sh`. On failure, run `.engineering/round.sh <slug>` before each retry. Exit 4 (REPLAN) or 3 (ESCALATE): stop and report.
+4. Run the Check: line from your brief (`ENG_ROLE=builder ENG_UNIT=<U> .engineering/check.sh`). A failure of lint, typecheck, test or build is recorded for you as CHECK FAIL; run `.engineering/round.sh <slug> --unit <U>` before the retry; `check.sh` refuses the retry until you do. Exit 4 (REPLAN) or 3 (ESCALATE): stop and report.
 5. You do not simplify your own diff; the architect reviews it into `simplify.md`. If the plan is wrong, stop and report the blocker; never change `plan.md` or `spec.md`.
 
 **Simplify mode** (only when your brief says SIMPLIFY and you did not write the code)
