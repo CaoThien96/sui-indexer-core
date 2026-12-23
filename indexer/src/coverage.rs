@@ -25,8 +25,8 @@ pub struct Coverage {
     /// Missing ranges inside [floor (or lowest stored), live hi], inclusive.
     pub missing: Vec<[u64; 2]>,
     pub stored_checkpoints: u64,
-    /// chunks.tsv bytes + live_bytes + files of started, unfinished chunks (the disk cap's count,
-    /// `cap::tracked`).
+    /// Recounted from disk (`cap::recount`): chunks.tsv bytes + file sizes of live and of started,
+    /// unfinished chunks. The persisted live_bytes counter is not read (N1).
     pub store_bytes: u64,
     pub live_hi: Option<u64>,
     pub live_hi_timestamp_ms: Option<u64>,
@@ -137,12 +137,7 @@ pub fn fast_report(root: &Path) -> anyhow::Result<Coverage> {
         ranges: stored.iter().map(|&(a, b)| [a, b]).collect(),
         missing: missing.iter().map(|&(a, b)| [a, b]).collect(),
         stored_checkpoints: stored.iter().map(|(a, b)| b - a + 1).sum(),
-        store_bytes: crate::cap::tracked(
-            &store,
-            state.as_ref().map_or(0, |s| s.l0),
-            store.read_counter("live_bytes")?,
-        )?
-        .total(),
+        store_bytes: crate::cap::recount(&store, state.as_ref().map_or(0, |s| s.l0))?.total(),
         live_hi,
         live_hi_timestamp_ms: live_ts,
         lag_s: live_ts.map(|t| ((now_ms - t as f64) / 1000.0).max(0.0)),

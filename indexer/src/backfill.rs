@@ -10,7 +10,7 @@
 //! Every chunk fetches through one throttled archive client per process ([`live::archive_client`],
 //! plan.md Unit 4w), so the stream count and control.toml edits carry over from chunk to chunk.
 //!
-//! Disk cap (plan.md Unit 5, [`cap`]): store bytes are recounted from disk at start, then tracked;
+//! Disk cap (plan.md Unit 5, [`cap`]): store bytes are recounted from disk before each chunk;
 //! at or over `backfill_max_bytes`, or below `min_free_bytes` free, no new chunk starts and backfill
 //! exits 0 with `cap reached`. While a chunk runs, only free space below `min_free_bytes` cancels it
 //! (graceful stop, watermark committed, resumed next start). Nothing is deleted.
@@ -141,13 +141,12 @@ pub async fn run_chunks(
             return Ok(Outcome::Complete);
         };
         if next.resume_from <= next.chunk.hi {
+            // Recounted from disk before every chunk: the persisted live_bytes counter can be stale
+            // low (kill -9, N1) or high (edited or corrupted), and one scan per chunk is cheap.
             let bytes = if first {
                 at_start
             } else {
-                // live_bytes is persisted every 60 s and recounted at live start; the recount
-                // above is a floor for it (live never shrinks).
-                let live = store.read_counter("live_bytes")?.max(at_start.live);
-                cap::tracked(store, l0, live)?
+                cap::recount(store, l0)?
             };
             let free = disk.free.free_bytes(store.root())?;
             if let Some(stop) = limits.check(bytes.total(), free) {

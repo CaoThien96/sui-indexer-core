@@ -2,9 +2,10 @@
 //! space the volume has left, and when backfill and live must stop. Bytes are file sizes
 //! (plan.md:71 default until P1 says otherwise). Nothing here deletes anything: no pruning, ever.
 //!
-//! - At start, [`recount`] scans the store directory (N1: the persisted live_bytes counter runs
-//!   about 10% low after kill -9).
-//! - Between starts, [`tracked`] = sum(chunks.tsv) + live_bytes + files of started, unfinished
+//! - [`recount`] scans the store directory (N1: the persisted live_bytes counter runs about 10%
+//!   low after kill -9, and may be edited or corrupted): live and backfill at start, backfill
+//!   before each chunk, and `suix coverage`.
+//! - In a running live process, [`tracked`] = sum(chunks.tsv) + live_bytes + files of started, unfinished
 //!   chunks, so a check costs one chunks.tsv read and at most one chunk of stats per open chunk.
 //! - Free space is statvfs on the store volume behind the [`FreeSpace`] seam (tests inject theirs).
 
@@ -60,12 +61,16 @@ pub fn recount(store: &FsStore, l0: u64) -> anyhow::Result<StoreBytes> {
         ..Default::default()
     };
     for n in store.list_blobs()? {
+        // Finished chunks are counted from chunks.tsv: no stat for their files.
+        if n < l0 && in_ranges(&done, n) {
+            continue;
+        }
         let Some(len) = store.blob_len(n)? else {
             continue;
         };
         if n >= l0 {
             out.live += len;
-        } else if !in_ranges(&done, n) {
+        } else {
             out.partial += len;
         }
     }

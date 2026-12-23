@@ -28,6 +28,7 @@ use suix::cap::Stop;
 use suix::cap::StoreBytes;
 use suix::chunks;
 use suix::config::Config;
+use suix::coverage;
 use suix::live;
 use suix::store::FsStore;
 use suix::store::State;
@@ -579,5 +580,76 @@ async fn live_stops_when_free_space_drops_below_live_min_free() {
         blob_set(&store).len() >= n0 + 30,
         "kept committing while free >= live_min_free_bytes (and below min_free_bytes)"
     );
+    assert!(before.is_subset(&blob_set(&store)), "nothing deleted");
+}
+
+// ---------- stale or corrupted persisted live_bytes (Unit 5 verify findings 1 and 2) ----------
+
+#[test]
+fn coverage_store_bytes_is_the_disk_recount_whatever_live_bytes_says() {
+    for planted in [1, 999_999_999_999] {
+        let dir = tempfile::tempdir().unwrap();
+        let store = sample_store(dir.path());
+        store.write_counter("live_bytes", planted).unwrap();
+        let report = coverage::fast_report(dir.path()).unwrap();
+        assert_eq!(
+            report.store_bytes,
+            disk_bytes(&store),
+            "planted live_bytes {planted} must not change coverage store_bytes"
+        );
+        assert_eq!(report.store_bytes, 100 * 1_000 + 20 * 2_000 + 10 * 3_000);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_stale_high_live_bytes_does_not_stop_backfill_between_chunks() {
+    // L0 = 10100, floor 0: plan [100, 10099] then [0, 99]. Chunk [0, 99] is started with its
+    // watermark at hi, so the first loop pass only records it; the cap check runs before [100, 10099].
+    let dir = tempfile::tempdir().unwrap();
+    let store = FsStore::open(dir.path().join("store")).unwrap();
+    store.write_state(&state(10_100, 0)).unwrap();
+    for n in 0..100 {
+        put(&store, n, 100);
+    }
+    chunk_watermark(&store, 0, Some(99));
+    for n in 10_100..10_105 {
+        put(&store, n, 3_000);
+    }
+    store.write_counter("live_bytes", 999_999_999_999).unwrap();
+    let on_disk = disk_bytes(&store);
+    let cfg = config(
+        dir.path(),
+        &format!(
+            "backfill_max_bytes = {}\nstore_max_bytes = {}\nmin_free_bytes = {}\n",
+            on_disk * 10,
+            on_disk * 20,
+            7 * GB
+        ),
+    );
+    let plan = chunks::plan(10_100, 0);
+    assert_eq!(plan.len(), 2);
+    let before = blob_set(&store);
+    let mock = Mock::new(5);
+    // Free space stays high until the next chunk stores its first file, then the watchdog cancels
+    // it: the chunk started, and the test stays short.
+    let free = FakeFree::drops_after(before.len() + 1, 100 * GB, 7 * GB - 1);
+    let out = tokio::time::timeout(
+        Duration::from_secs(120),
+        backfill::run_chunks(&cfg, &store, 10_100, &plan, &mock.client(), &disk(free)),
+    )
+    .await
+    .expect("backfill stops")
+    .unwrap();
+    assert!(
+        matches!(out, backfill::Outcome::Cap(Stop::Free { .. })),
+        "real bytes {on_disk} are far below backfill_max_bytes, got {out:?}"
+    );
+    assert!(
+        mock.calls.load(Ordering::SeqCst) > 0,
+        "the next chunk started"
+    );
+    let rows = chunks::read_finished(store.root()).unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!((rows[0].lo, rows[0].hi), (0, 99));
     assert!(before.is_subset(&blob_set(&store)), "nothing deleted");
 }
