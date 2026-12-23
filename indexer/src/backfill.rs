@@ -6,6 +6,9 @@
 //! pipeline/concurrent/collector.rs:145 and main_reader_lo.rs), so the watermark advanced with no
 //! files written (seen on a real run). The chunk keeps its own watermark key
 //! `checkpoint_blob@bf-<lo>` through ChunkStore, and stores the same bytes as live (blob.rs).
+//!
+//! Every chunk fetches through one throttled archive client per process ([`live::archive_client`],
+//! plan.md Unit 4w), so the stream count and control.toml edits carry over from chunk to chunk.
 
 use std::path::Path;
 use std::process::ExitCode;
@@ -17,10 +20,8 @@ use anyhow::Context as _;
 use anyhow::bail;
 use sui_indexer_alt_framework::Indexer;
 use sui_indexer_alt_framework::IndexerArgs;
-use sui_indexer_alt_framework::ingestion::ClientArgs;
-use sui_indexer_alt_framework::ingestion::IngestConcurrencyConfig;
-use sui_indexer_alt_framework::ingestion::IngestionConfig;
-use sui_indexer_alt_framework::ingestion::ingestion_client::IngestionClientArgs;
+use sui_indexer_alt_framework::ingestion::ingestion_client::IngestionClient;
+use sui_indexer_alt_framework::metrics::IngestionMetrics;
 use sui_indexer_alt_framework::pipeline::Processor;
 use sui_indexer_alt_framework::pipeline::concurrent::BatchStatus;
 use sui_indexer_alt_framework::pipeline::concurrent::ConcurrentConfig;
@@ -43,6 +44,7 @@ use crate::chunks;
 use crate::chunks::Next;
 use crate::config::Config;
 use crate::coverage::CHUNK_PREFIX;
+use crate::live;
 use crate::store::FsConnection;
 use crate::store::FsStore;
 
@@ -66,6 +68,10 @@ pub async fn run(config: Option<&Path>) -> anyhow::Result<ExitCode> {
         chunks = plan.len(),
         "suix backfill starting"
     );
+    let (archive, _throttle) = live::archive_client(
+        &cfg,
+        IngestionMetrics::new(None, &prometheus::Registry::new()),
+    )?;
     loop {
         let finished = chunks::read_finished(store.root())?
             .into_iter()
@@ -76,14 +82,19 @@ pub async fn run(config: Option<&Path>) -> anyhow::Result<ExitCode> {
             info!("backfill complete");
             return Ok(ExitCode::SUCCESS);
         };
-        if !run_chunk(&cfg, &store, next).await? {
+        if !run_chunk(&cfg, &store, &archive, next).await? {
             return Ok(ExitCode::SUCCESS);
         }
     }
 }
 
 /// Runs one chunk to its hi and records it in chunks.tsv. False when stopped by a signal.
-async fn run_chunk(cfg: &Config, store: &FsStore, next: Next) -> anyhow::Result<bool> {
+async fn run_chunk(
+    cfg: &Config,
+    store: &FsStore,
+    archive: &IngestionClient,
+    next: Next,
+) -> anyhow::Result<bool> {
     let chunks::Chunk { lo, hi } = next.chunk;
     let started = Instant::now();
     if next.resume_from <= hi {
@@ -92,7 +103,7 @@ async fn run_chunk(cfg: &Config, store: &FsStore, next: Next) -> anyhow::Result<
         } else {
             info!(lo, hi, "start bf-{lo}");
         }
-        if !index_chunk(cfg, store, lo, hi).await? {
+        if !index_chunk(cfg, store, archive, lo, hi).await? {
             info!(
                 lo,
                 "backfill stopped; bf-{lo} resumes from its watermark next start"
@@ -133,32 +144,28 @@ async fn run_chunk(cfg: &Config, store: &FsStore, next: Next) -> anyhow::Result<
     Ok(true)
 }
 
-/// Bounded untasked Indexer over [lo, hi], archive only. True when it ran to the end, false when
-/// a signal stopped it (the framework commits the watermark on the way out).
-async fn index_chunk(cfg: &Config, store: &FsStore, lo: u64, hi: u64) -> anyhow::Result<bool> {
-    let client_args = ClientArgs {
-        ingestion: IngestionClientArgs {
-            rpc_api_url: Some(cfg.archive_url.parse().context("archive_url")?),
-            ..Default::default()
-        },
-        streaming: Default::default(),
-    };
-    let ingestion_config = IngestionConfig {
-        ingest_concurrency: IngestConcurrencyConfig::Fixed {
-            value: cfg.start_streams,
-        },
-        ..Default::default()
-    };
+/// Bounded untasked Indexer over [lo, hi], archive only (through the shared throttled client).
+/// True when it ran to the end, false when a signal stopped it (the framework commits the
+/// watermark on the way out).
+async fn index_chunk(
+    cfg: &Config,
+    store: &FsStore,
+    archive: &IngestionClient,
+    lo: u64,
+    hi: u64,
+) -> anyhow::Result<bool> {
     let registry = prometheus::Registry::new();
-    let mut indexer = Indexer::new(
+    let mut indexer = Indexer::with_ingestion_clients(
         ChunkStore::new(store.clone(), lo),
         IndexerArgs {
             first_checkpoint: Some(lo),
             last_checkpoint: Some(hi),
             ..Default::default()
         },
-        client_args,
-        ingestion_config,
+        archive.clone(),
+        None,
+        None,
+        live::ingestion_config(cfg),
         None,
         &registry,
     )

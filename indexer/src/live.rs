@@ -2,6 +2,11 @@
 //! pipeline (copy of the stock blob mask). Streaming = full node (D8); ingestion and gap fill = archive.
 //! First start records L0 = full node tip in `_suix/state.json`; later starts resume from the
 //! committed watermark. Stops cleanly when free space drops below `live_min_free_bytes`.
+//!
+//! Archive fetches (ingestion and gap fill) go through [`archive_client`]: one [`Throttle`] per
+//! process that follows control.toml (plan.md Unit 4w). Backfill and verify-chunk build theirs the
+//! same way. The framework's own ingest concurrency is fixed at max_streams_cap, so the throttle
+//! alone decides how many fetches run.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -13,27 +18,90 @@ use std::time::Duration;
 use anyhow::Context as _;
 use sui_indexer_alt_framework::Indexer;
 use sui_indexer_alt_framework::IndexerArgs;
-use sui_indexer_alt_framework::ingestion::ClientArgs;
+use sui_indexer_alt_framework::ingestion::ArcStreamingClient;
 use sui_indexer_alt_framework::ingestion::IngestConcurrencyConfig;
 use sui_indexer_alt_framework::ingestion::IngestionConfig;
-use sui_indexer_alt_framework::ingestion::ingestion_client::IngestionClientArgs;
-use sui_indexer_alt_framework::ingestion::streaming_client::StreamingClientArgs;
+use sui_indexer_alt_framework::ingestion::ingestion_client::IngestionClient;
+use sui_indexer_alt_framework::ingestion::ingestion_client::IngestionClientTrait;
+use sui_indexer_alt_framework::ingestion::streaming_client::GrpcStreamingClient;
+use sui_indexer_alt_framework::metrics::IngestionMetrics;
 use sui_indexer_alt_framework::pipeline::concurrent::ConcurrentConfig;
 use sui_indexer_alt_framework::service::Error as ServiceError;
 use sui_indexer_alt_framework::service::Service;
 use sui_rpc::proto::sui::rpc::v2::GetServiceInfoRequest;
+use tokio::sync::watch;
 use tracing::error;
 use tracing::info;
 use tracing::warn;
 
 use crate::blob::BlobPipeline;
 use crate::config::Config;
+use crate::control;
+use crate::control::Control;
 use crate::store::FsStore;
 use crate::store::State;
+use crate::throttle::Throttle;
+use crate::throttle::Throttled;
 
 const LIVE_BYTES: &str = "live_bytes";
 const LIVE_BYTES_EVERY: Duration = Duration::from_secs(60);
 const DISK_CHECK_EVERY: Duration = Duration::from_secs(10);
+/// Largest archive answer accepted; the framework's own limit (MAX_GRPC_MESSAGE_SIZE_BYTES is
+/// crate-private there).
+const MAX_GRPC_MESSAGE_BYTES: usize = 128 * 1024 * 1024;
+
+/// Framework ingestion settings for live and backfill: ingest concurrency fixed at max_streams_cap,
+/// so the framework never holds back a fetch the [`Throttle`] would allow.
+pub fn ingestion_config(cfg: &Config) -> IngestionConfig {
+    IngestionConfig {
+        ingest_concurrency: IngestConcurrencyConfig::Fixed {
+            value: cfg.max_streams_cap,
+        },
+        ..Default::default()
+    }
+}
+
+/// The archive client for live, backfill and verify-chunk: `sui_rpc::Client` on archive_url behind
+/// a [`Throttle`] (max_streams_cap, start_streams) that follows control.toml at control_path.
+/// Call once per process: every clone of the client shares the one stream budget.
+pub fn archive_client(
+    cfg: &Config,
+    metrics: Arc<IngestionMetrics>,
+) -> anyhow::Result<(IngestionClient, Arc<Throttle>)> {
+    let inner = sui_rpc::Client::new(cfg.archive_url.as_str())
+        .context("archive_url")?
+        .with_max_decoding_message_size(MAX_GRPC_MESSAGE_BYTES);
+    let control = control::watch(cfg.control_path.clone(), control::POLL_INTERVAL);
+    Ok(throttled_client(
+        inner,
+        cfg.max_streams_cap,
+        cfg.start_streams,
+        control,
+        metrics,
+    ))
+}
+
+/// `inner` behind a new [`Throttle`] that follows `control`, as a framework client. With
+/// `--features fault` the fault layer sits under the throttle, so injected 429s reach it.
+pub fn throttled_client<C: IngestionClientTrait + 'static>(
+    inner: C,
+    cap: usize,
+    start: usize,
+    control: watch::Receiver<Control>,
+    metrics: Arc<IngestionMetrics>,
+) -> (IngestionClient, Arc<Throttle>) {
+    #[cfg(feature = "fault")]
+    let inner = {
+        let fault = crate::fault::Fault::new();
+        fault.follow(control.clone());
+        crate::fault::FaultClient::new(inner, fault)
+    };
+    let throttle = Throttle::new(cap, start);
+    throttle.follow(control);
+    let client =
+        IngestionClient::from_trait(Arc::new(Throttled::new(inner, throttle.clone())), metrics);
+    (client, throttle)
+}
 
 pub async fn run(cfg: &Config) -> anyhow::Result<()> {
     let store = FsStore::open(&cfg.store_dir)?;
@@ -49,29 +117,25 @@ pub async fn run(cfg: &Config) -> anyhow::Result<()> {
     info!(l0 = state.l0, store_dir = %cfg.store_dir.display(), "suix live starting");
 
     let bytes = Arc::new(AtomicU64::new(live_bytes_at_start(&store, state.l0)?));
-    let client_args = ClientArgs {
-        ingestion: IngestionClientArgs {
-            rpc_api_url: Some(cfg.archive_url.parse().context("archive_url")?),
-            ..Default::default()
-        },
-        streaming: StreamingClientArgs {
-            streaming_url: Some(cfg.fullnode_url.parse().context("fullnode_url")?),
-        },
-    };
-    let ingestion_config = IngestionConfig {
-        ingest_concurrency: IngestConcurrencyConfig::Fixed {
-            value: cfg.max_streams_cap,
-        },
-        ..Default::default()
-    };
+    let ingestion_config = ingestion_config(cfg);
     let registry = prometheus::Registry::new();
-    let mut indexer = Indexer::new(
+    let (archive, _throttle) = archive_client(cfg, IngestionMetrics::new(None, &registry))?;
+    let streaming: ArcStreamingClient = Arc::new(GrpcStreamingClient::new(
+        cfg.fullnode_url.parse().context("fullnode_url")?,
+        ingestion_config.streaming_connection_timeout(),
+        ingestion_config.streaming_statement_timeout(),
+    ));
+    // No separate gap-fill client: gaps before a new stream are filled by the throttled archive
+    // client (spec Flow 1).
+    let mut indexer = Indexer::with_ingestion_clients(
         store.clone(),
         IndexerArgs {
             first_checkpoint: Some(state.l0),
             ..Default::default()
         },
-        client_args,
+        archive,
+        Some(streaming),
+        None,
         ingestion_config,
         None,
         &registry,

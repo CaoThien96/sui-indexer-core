@@ -5,6 +5,9 @@
 //! validator signature) and every other top-level field is byte-identical in the same order =
 //! sig_only; anything else, including field 4 missing on either side = mismatched. The split is
 //! wire level (tag, length, payload); nothing is decoded and re-encoded.
+//!
+//! Archive fetches go through the throttled archive client ([`live::archive_client`], plan.md
+//! Unit 4w): start_streams at first, then AIMD and control.toml as for backfill.
 
 use std::path::Path;
 use std::process::ExitCode;
@@ -12,23 +15,18 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
 
 use anyhow::Context as _;
-use sui_indexer_alt_framework::ingestion::ingestion_client::IngestionClient;
-use sui_indexer_alt_framework::ingestion::ingestion_client::IngestionClientArgs;
 use sui_indexer_alt_framework::metrics::IngestionMetrics;
 use sui_indexer_alt_framework::pipeline::Processor;
-use tokio::sync::Semaphore;
 use tokio::task::JoinSet;
 use tracing::warn;
 
 use crate::blob::BlobPipeline;
 use crate::config::Config;
+use crate::live;
 use crate::store::FsStore;
 
 /// Top-level field of `rpc::v2::Checkpoint` holding the validator signature.
 const SIGNATURE_FIELD: u32 = 4;
-
-/// Archive fetches in flight (plan.md Unit 3b; Unit 4w moves this to the throttle wrapper).
-const FETCH_PERMITS: usize = 2;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Verdict {
@@ -124,38 +122,23 @@ pub async fn run(config: Option<&Path>, lo: u64, hi: u64) -> anyhow::Result<Exit
     let cfg = Config::load(&config.map_or_else(Config::default_path, Path::to_path_buf))?;
     let store = FsStore::open_read_only(&cfg.store_dir)?;
     let registry = prometheus::Registry::new();
-    let client = IngestionClient::new(
-        IngestionClientArgs {
-            rpc_api_url: Some(cfg.archive_url.parse().context("archive_url")?),
-            ..Default::default()
-        },
-        IngestionMetrics::new(None, &registry),
-    )?;
+    let (client, _throttle) = live::archive_client(&cfg, IngestionMetrics::new(None, &registry))?;
     let pipeline = Arc::new(BlobPipeline::new(Arc::new(AtomicU64::new(0))));
-    let permits = Arc::new(Semaphore::new(FETCH_PERMITS));
 
     let mut counts = Counts::default();
     let mut tasks = JoinSet::new();
     for n in lo..=hi {
-        let (store, client, pipeline, permits) = (
-            store.clone(),
-            client.clone(),
-            pipeline.clone(),
-            permits.clone(),
-        );
+        let (store, client, pipeline) = (store.clone(), client.clone(), pipeline.clone());
         tasks.spawn(async move {
             let Some(zst) = store.get_blob(n)? else {
                 return anyhow::Ok((n, None));
             };
             let stored = zstd::decode_all(&zst[..]).with_context(|| format!("decompress {n}"))?;
-            let fresh = {
-                let _permit = permits.acquire().await?;
-                client
-                    .checkpoint(n)
-                    .await
-                    .with_context(|| format!("archive fetch {n}"))?
-                    .checkpoint
-            };
+            let fresh = client
+                .checkpoint(n)
+                .await
+                .with_context(|| format!("archive fetch {n}"))?
+                .checkpoint;
             let blob = pipeline
                 .process(&fresh)
                 .await?
@@ -163,7 +146,7 @@ pub async fn run(config: Option<&Path>, lo: u64, hi: u64) -> anyhow::Result<Exit
                 .context("pipeline produced no blob")?;
             Ok((n, Some(compare(&stored, &blob.proto_bytes))))
         });
-        // Bound queued work: at most a few hundred tasks waiting on permits.
+        // Bound queued work: at most a few hundred tasks waiting on the throttle.
         while tasks.len() >= 256 {
             tally(tasks.join_next().await, &mut counts)?;
         }
