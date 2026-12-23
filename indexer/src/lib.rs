@@ -18,10 +18,3 @@ pub mod floor;
 pub mod read;
 pub mod throttle;
 pub mod verify;
-
-/// Output of every subcommand a later unit has not built yet: stderr "suix <name>: not in this
-/// unit", exit 2.
-pub(crate) fn not_built_yet(name: &str) -> std::process::ExitCode {
-    eprintln!("suix {name}: not in this unit");
-    std::process::ExitCode::from(2)
-}
