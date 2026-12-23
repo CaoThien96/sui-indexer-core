@@ -6,7 +6,8 @@
 //! - `_metadata/chain_id/<pipeline_task>`: 32 raw bytes, pinned on first use.
 //! - `_suix/state.json`: chain id, L0, floor (written once).
 //!
-//! Any name containing `.tmp-` is a temp: never read, never counted, deleted at open.
+//! Any name containing `.tmp-` is a temp: never read, never counted. At open, temps whose
+//! owning process (`<file>.tmp-<pid>-<seq>`) is dead are deleted.
 
 use std::fs;
 use std::fs::File;
@@ -273,13 +274,62 @@ impl FsStore {
     }
 }
 
+/// Owner PID from a temp name <file>.tmp-<pid>-<seq> (see write_temp). None when the name
+/// does not have that exact shape, so unknown .tmp- names are left alone.
+fn temp_owner_pid(name: &str) -> Option<u32> {
+    let (_, tail) = name.rsplit_once(TMP_MARK)?;
+    let (pid, seq) = tail.split_once('-')?;
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    if !digits(pid) || !digits(seq) {
+        return None;
+    }
+    seq.parse::<u64>().ok()?;
+    pid.parse::<u32>().ok().filter(|&p| p > 0)
+}
+
+/// Whether a process with the given pid exists on this host. Unknown answers count as alive, so a
+/// temp is only ever deleted when its owner is certainly gone.
+fn pid_alive(pid: u32) -> bool {
+    let Ok(pid) = libc::pid_t::try_from(pid) else {
+        return true;
+    };
+    // SAFETY: kill with signal 0 sends no signal; it only checks that the process exists.
+    if unsafe { libc::kill(pid, 0) } == 0 {
+        return true;
+    }
+    // EPERM: the process exists but belongs to another user.
+    std::io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH)
+}
+
+/// Deletes temps left by processes that are no longer running. Temps of live processes (a
+/// concurrent suix live or suix backfill sharing this store) and temps whose owner cannot
+/// be parsed are kept. A temp renamed or removed by its owner mid-sweep is not an error.
 fn sweep_temps(dir: &Path) -> anyhow::Result<usize> {
+    let gone = |e: &std::io::Error| e.kind() == std::io::ErrorKind::NotFound;
     let mut n = 0;
     for entry in fs::read_dir(dir)? {
-        let entry = entry?;
-        if entry.file_name().to_string_lossy().contains(TMP_MARK) && entry.file_type()?.is_file() {
-            fs::remove_file(entry.path())?;
-            n += 1;
+        let entry = match entry {
+            Ok(e) => e,
+            Err(e) if gone(&e) => continue,
+            Err(e) => return Err(e.into()),
+        };
+        let name = entry.file_name();
+        let Some(pid) = name.to_str().and_then(temp_owner_pid) else {
+            continue;
+        };
+        if pid_alive(pid) {
+            continue;
+        }
+        match entry.file_type() {
+            Ok(t) if t.is_file() => {}
+            Ok(_) => continue,
+            Err(e) if gone(&e) => continue,
+            Err(e) => return Err(e.into()),
+        }
+        match fs::remove_file(entry.path()) {
+            Ok(()) => n += 1,
+            Err(e) if gone(&e) => {}
+            Err(e) => return Err(e.into()),
         }
     }
     if n > 0 {
@@ -493,5 +543,108 @@ impl ConcurrentConnection for FsConnection {
         };
         self.store.write_watermark(pipeline, &new)?;
         Ok(true)
+    }
+}
+
+#[cfg(test)]
+mod sweep_tests {
+    use super::*;
+
+    /// A PID that belonged to a child process which has exited and been reaped.
+    fn dead_pid() -> u32 {
+        let mut child = std::process::Command::new("true").spawn().unwrap();
+        let pid = child.id();
+        child.wait().unwrap();
+        pid
+    }
+
+    fn tmp_names(dir: &Path) -> Vec<String> {
+        let mut v: Vec<String> = fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|n| n.contains(TMP_MARK))
+            .collect();
+        v.sort();
+        v
+    }
+
+    #[test]
+    fn sweep_keeps_temp_of_live_pid() {
+        let dir = tempfile::tempdir().unwrap();
+        let live = format!("5.binpb.zst.tmp-{}-0", std::process::id());
+        fs::write(dir.path().join(&live), b"inflight").unwrap();
+        sweep_temps(dir.path()).unwrap();
+        assert!(
+            dir.path().join(&live).exists(),
+            "sweep deleted a temp owned by a live process (pid {})",
+            std::process::id()
+        );
+    }
+
+    #[test]
+    fn sweep_deletes_temp_of_dead_pid() {
+        let dir = tempfile::tempdir().unwrap();
+        let dead = format!("6.binpb.zst.tmp-{}-3", dead_pid());
+        fs::write(dir.path().join(&dead), b"stale").unwrap();
+        let n = sweep_temps(dir.path()).unwrap();
+        assert!(
+            !dir.path().join(&dead).exists(),
+            "stale temp of a dead pid kept"
+        );
+        assert_eq!(n, 1);
+    }
+
+    #[test]
+    fn sweep_ignores_temp_removed_concurrently() {
+        // Another process renames or removes its temp while we sweep: NotFound must not fail.
+        for round in 0..200 {
+            let dir = tempfile::tempdir().unwrap();
+            let dead = dead_pid();
+            for i in 0..300 {
+                fs::write(
+                    dir.path().join(format!("{i}.binpb.zst.tmp-{dead}-{i}")),
+                    b"stale",
+                )
+                .unwrap();
+            }
+            let paths: Vec<PathBuf> = (0..300)
+                .step_by(2)
+                .map(|i| dir.path().join(format!("{i}.binpb.zst.tmp-{dead}-{i}")))
+                .collect();
+            let remover = std::thread::spawn(move || {
+                for p in paths {
+                    let _ = fs::remove_file(p);
+                }
+            });
+            let r = sweep_temps(dir.path());
+            remover.join().unwrap();
+            assert!(
+                r.is_ok(),
+                "round {round}: sweep failed on a concurrently removed temp: {:#}",
+                r.unwrap_err()
+            );
+        }
+    }
+
+    #[test]
+    fn sweep_keeps_unexpected_tmp_names() {
+        let dir = tempfile::tempdir().unwrap();
+        let odd = [
+            ".tmp-notapid-1",
+            "7.binpb.zst.tmp-0-1",
+            "8.binpb.zst.tmp-",
+            "9.binpb.zst.tmp-12",
+            "10.binpb.zst.tmp--1-2",
+            "11.binpb.zst.tmp-99999999999999999999-1",
+        ];
+        for n in odd {
+            fs::write(dir.path().join(n), b"x").unwrap();
+        }
+        sweep_temps(dir.path()).unwrap();
+        assert_eq!(
+            tmp_names(dir.path()).len(),
+            odd.len(),
+            "an unknown temp was deleted"
+        );
     }
 }
