@@ -9,10 +9,16 @@
 //!
 //! Every chunk fetches through one throttled archive client per process ([`live::archive_client`],
 //! plan.md Unit 4w), so the stream count and control.toml edits carry over from chunk to chunk.
+//!
+//! Disk cap (plan.md Unit 5, [`cap`]): store bytes are recounted from disk at start, then tracked;
+//! at or over `backfill_max_bytes`, or below `min_free_bytes` free, no new chunk starts and backfill
+//! exits 0 with `cap reached`. While a chunk runs, only free space below `min_free_bytes` cancels it
+//! (graceful stop, watermark committed, resumed next start). Nothing is deleted.
 
 use std::path::Path;
 use std::process::ExitCode;
 use std::sync::Arc;
+use std::sync::OnceLock;
 use std::sync::atomic::AtomicU64;
 use std::time::Instant;
 
@@ -27,6 +33,7 @@ use sui_indexer_alt_framework::pipeline::concurrent::BatchStatus;
 use sui_indexer_alt_framework::pipeline::concurrent::ConcurrentConfig;
 use sui_indexer_alt_framework::pipeline::concurrent::Handler;
 use sui_indexer_alt_framework::service::Error as ServiceError;
+use sui_indexer_alt_framework::service::Service;
 use sui_indexer_alt_framework::store::CommitterWatermark;
 use sui_indexer_alt_framework::store::ConcurrentConnection;
 use sui_indexer_alt_framework::store::ConcurrentStore;
@@ -36,11 +43,17 @@ use sui_indexer_alt_framework::store::PrunerWatermark;
 use sui_indexer_alt_framework::store::ReaderWatermark;
 use sui_indexer_alt_framework::store::Store;
 use sui_types::full_checkpoint_content::Checkpoint;
+use tracing::error;
 use tracing::info;
 
 use crate::blob::BlobPipeline;
 use crate::blob::CheckpointBlob;
+use crate::cap;
+use crate::cap::DiskCheck;
+use crate::cap::Limits;
+use crate::cap::Stop;
 use crate::chunks;
+use crate::chunks::Chunk;
 use crate::chunks::Next;
 use crate::config::Config;
 use crate::coverage::CHUNK_PREFIX;
@@ -72,29 +85,105 @@ pub async fn run(config: Option<&Path>) -> anyhow::Result<ExitCode> {
         &cfg,
         IngestionMetrics::new(None, &prometheus::Registry::new()),
     )?;
+    run_chunks(
+        &cfg,
+        &store,
+        state.l0,
+        &plan,
+        &archive,
+        &DiskCheck::statvfs(),
+    )
+    .await?;
+    Ok(ExitCode::SUCCESS)
+}
+
+/// How a backfill run ended without an error (all exit 0).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Outcome {
+    /// Every chunk of the plan is in chunks.tsv.
+    Complete,
+    /// A signal stopped the running chunk (watermark committed).
+    Stopped,
+    /// The disk cap: no new chunk started, or low free space cancelled the running one.
+    Cap(Stop),
+}
+
+/// The chunk loop over `plan` with the disk cap: before each chunk that still needs fetching,
+/// store bytes and free space are checked against [`Limits::backfill`]; while it runs, free space
+/// is re-checked every `disk.every`.
+pub async fn run_chunks(
+    cfg: &Config,
+    store: &FsStore,
+    l0: u64,
+    plan: &[Chunk],
+    archive: &IngestionClient,
+    disk: &DiskCheck,
+) -> anyhow::Result<Outcome> {
+    let at_start = cap::recount(store, l0)?;
+    info!(
+        chunks = at_start.chunks,
+        live = at_start.live,
+        partial = at_start.partial,
+        total = at_start.total(),
+        backfill_max_bytes = cfg.backfill_max_bytes,
+        "store bytes recounted"
+    );
+    let limits = Limits::backfill(cfg);
+    let mut first = true;
     loop {
         let finished = chunks::read_finished(store.root())?
             .into_iter()
             .map(|r| r.lo)
             .collect();
-        let wms = chunks::chunk_watermarks(&store)?;
-        let Some(next) = chunks::next_chunk(&plan, &finished, &wms) else {
+        let wms = chunks::chunk_watermarks(store)?;
+        let Some(next) = chunks::next_chunk(plan, &finished, &wms) else {
             info!("backfill complete");
-            return Ok(ExitCode::SUCCESS);
+            return Ok(Outcome::Complete);
         };
-        if !run_chunk(&cfg, &store, &archive, next).await? {
-            return Ok(ExitCode::SUCCESS);
+        if next.resume_from <= next.chunk.hi {
+            let bytes = if first {
+                at_start
+            } else {
+                // live_bytes is persisted every 60 s and recounted at live start; the recount
+                // above is a floor for it (live never shrinks).
+                let live = store.read_counter("live_bytes")?.max(at_start.live);
+                cap::tracked(store, l0, live)?
+            };
+            let free = disk.free.free_bytes(store.root())?;
+            if let Some(stop) = limits.check(bytes.total(), free) {
+                info!(code = "CAP", %stop, "cap reached");
+                return Ok(Outcome::Cap(stop));
+            }
+        }
+        first = false;
+        match run_chunk(cfg, store, archive, next, disk).await? {
+            ChunkEnd::Finished => {}
+            ChunkEnd::Signal => return Ok(Outcome::Stopped),
+            ChunkEnd::Disk(stop) => {
+                let lo = next.chunk.lo;
+                info!(code = "CAP", lo, %stop, "cap reached; bf-{lo} resumes from its watermark next start");
+                return Ok(Outcome::Cap(stop));
+            }
         }
     }
 }
 
-/// Runs one chunk to its hi and records it in chunks.tsv. False when stopped by a signal.
+/// How one chunk's indexer ended.
+enum ChunkEnd {
+    Finished,
+    Signal,
+    Disk(Stop),
+}
+
+/// Runs one chunk to its hi and records it in chunks.tsv, unless a signal or low free space
+/// stops it first.
 async fn run_chunk(
     cfg: &Config,
     store: &FsStore,
     archive: &IngestionClient,
     next: Next,
-) -> anyhow::Result<bool> {
+    disk: &DiskCheck,
+) -> anyhow::Result<ChunkEnd> {
     let chunks::Chunk { lo, hi } = next.chunk;
     let started = Instant::now();
     if next.resume_from <= hi {
@@ -103,12 +192,16 @@ async fn run_chunk(
         } else {
             info!(lo, hi, "start bf-{lo}");
         }
-        if !index_chunk(cfg, store, archive, lo, hi).await? {
-            info!(
-                lo,
-                "backfill stopped; bf-{lo} resumes from its watermark next start"
-            );
-            return Ok(false);
+        match index_chunk(cfg, store, archive, lo, hi, disk).await? {
+            ChunkEnd::Finished => {}
+            ChunkEnd::Signal => {
+                info!(
+                    lo,
+                    "backfill stopped; bf-{lo} resumes from its watermark next start"
+                );
+                return Ok(ChunkEnd::Signal);
+            }
+            stop @ ChunkEnd::Disk(_) => return Ok(stop),
         }
     }
     let key = format!("{CHUNK_PREFIX}{lo}");
@@ -141,19 +234,20 @@ async fn run_chunk(
         secs = started.elapsed().as_secs(),
         "chunk done bf-{lo}"
     );
-    Ok(true)
+    Ok(ChunkEnd::Finished)
 }
 
 /// Bounded untasked Indexer over [lo, hi], archive only (through the shared throttled client).
-/// True when it ran to the end, false when a signal stopped it (the framework commits the
-/// watermark on the way out).
+/// A signal or free space below min_free_bytes stops it gracefully, and the framework commits the
+/// watermark on the way out. The byte cap never cancels a running chunk (it finishes, spec "Disk cap").
 async fn index_chunk(
     cfg: &Config,
     store: &FsStore,
     archive: &IngestionClient,
     lo: u64,
     hi: u64,
-) -> anyhow::Result<bool> {
+    disk: &DiskCheck,
+) -> anyhow::Result<ChunkEnd> {
     let registry = prometheus::Registry::new();
     let mut indexer = Indexer::with_ingestion_clients(
         ChunkStore::new(store.clone(), lo),
@@ -176,12 +270,43 @@ async fn index_chunk(
             ConcurrentConfig::default(),
         )
         .await?;
-    match indexer.run().await?.main().await {
-        Ok(()) => Ok(true),
-        Err(ServiceError::Terminated) => Ok(false),
+    let disk_stop = Arc::new(OnceLock::new());
+    let watchdog = Service::new().spawn_aborting(free_space_watchdog(
+        store.root().to_path_buf(),
+        cfg.min_free_bytes,
+        disk.clone(),
+        disk_stop.clone(),
+        lo,
+    ));
+    let result = indexer.run().await?.attach(watchdog).main().await;
+    if let Some(&stop) = disk_stop.get() {
+        return Ok(ChunkEnd::Disk(stop));
+    }
+    match result {
+        Ok(()) => Ok(ChunkEnd::Finished),
+        Err(ServiceError::Terminated) => Ok(ChunkEnd::Signal),
         Err(ServiceError::Aborted) => bail!("chunk bf-{lo} aborted (grace period elapsed)"),
         Err(ServiceError::Task(e)) => Err(e.context(format!("chunk bf-{lo} failed"))),
     }
+}
+
+/// Fails (which stops the chunk gracefully, committing its watermark) once free space on the store
+/// volume is below `min_free`.
+async fn free_space_watchdog(
+    dir: std::path::PathBuf,
+    min_free: u64,
+    disk: DiskCheck,
+    stopped: Arc<OnceLock<Stop>>,
+    lo: u64,
+) -> anyhow::Result<()> {
+    let limits = Limits {
+        max_bytes: u64::MAX,
+        min_free,
+    };
+    let stop = cap::watch(dir, limits, disk, || Ok(0)).await;
+    error!(lo, %stop, "disk cap: cancelling bf-{lo}");
+    let _ = stopped.set(stop);
+    bail!("bf-{lo} cancelled: {stop}")
 }
 
 /// The live blob pipeline under the chunk pipeline name; process, batch and commit are blob.rs's.
