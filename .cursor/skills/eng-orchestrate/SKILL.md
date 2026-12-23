@@ -35,15 +35,15 @@ Brief `eng-architect` (`runlog.sh brief <slug> --node DESIGN --from eng-lead --t
 H2 is needed when any class is marked, when `risk_tier: high`, or when `gates.spec_approval: true`. Approve it like H1: a spec-only PR (`spec/<slug>`) the human merges, or `eng-approve spec <slug>`. Rebase `eng/<slug>` on `origin/main` after the merge.
 
 ## 5. Build
-One `eng-builder` per unit, fresh context, on `eng/<slug>`. Brief with `--node BUILD`. Retries go through `.engineering/round.sh <slug>`. Log `BUILD done` with the SHA; run `scope.sh builder --base <brief base> --slug <slug>`.
+One `eng-builder` per unit, fresh context, on `eng/<slug>`. Brief with `--node BUILD --unit <U>` (the unit name from plan.md). Retries go through `.engineering/round.sh <slug> --unit <U>` after the recorded failure. Log `BUILD done` with the SHA; run `scope.sh builder --base <brief base> --slug <slug>`.
 
 ## 6. Simplify (the author does not judge their own slop)
 Brief `eng-architect` with `--node SIMPLIFY` to write `simplify.md`. If it lists removals, a fresh `eng-builder` that did not write the code applies them, `check.sh` after each. Log `SIMPLIFY done`.
 
 ## 7. Verify, fix rounds, re-plan
-Brief `eng-verifier` with `--node VERIFY` at the code-ready SHA: fresh context, another model family when available, only the SHA and file paths. Save its report verbatim as `verify-report.md` and log `runlog.sh add <slug> VERIFY <PASS|ISSUES|BLOCKED> --sha <SHA> --from eng-verifier --artifact .engineering/work/<slug>/verify-report.md`. Done means runtime evidence (`eng-done-evidence`); a PASS without the report is refused.
-- ISSUES: `round.sh <slug>`. Exit 0: a new builder gets the report (step 5).
-- Exit 4, REPLAN: brief `eng-architect` with `--node REPLAN` and the evidence to attack the premise and rewrite `plan.md`, then `round.sh <slug> --replanned`. A changed risk class means H2 again.
+Brief `eng-verifier` with `--node VERIFY --unit <U>` at the code-ready SHA: fresh context, another model family when available, only the SHA and file paths. Save its report verbatim as `verify-report.md` and log `runlog.sh add <slug> VERIFY <PASS|ISSUES|BLOCKED> --sha <SHA> --from eng-verifier --artifact .engineering/work/<slug>/verify-report.md`. Done means runtime evidence (`eng-done-evidence`); a PASS without the report is refused.
+- ISSUES: `runlog.sh add <slug> VERIFY ISSUES --unit <U> ...`, then `round.sh <slug> --unit <U>`. Exit 0: a new builder gets the report (step 5).
+- Exit 4, REPLAN: brief `eng-architect` with `--node REPLAN` and the evidence to attack the premise and rewrite `plan.md`, then `round.sh <slug> --unit <U> --replanned`. A changed risk class means H2 again.
 - Exit 3, ESCALATE: stop; hand the human the run log and the evidence.
 Findings tagged `repeat` go to the Architect for LEARN (`/eng-correct`) as their own task.
 
@@ -65,4 +65,4 @@ Applies while `phase: greenfield`. Artifacts in `docs/`, approval key `project`.
 6. After the human merges the skeleton PR, ask them to set `phase: active`.
 
 ## Caps
-Fix rounds `max_fix_rounds` (default 2), one re-plan, `max_fix_rounds_after_replan` (default 1), then ESCALATE. Wall time `max_minutes` (default 90). Counted by `round.sh`, never by you. Design notes: docs/ARCHITECTURE.md and docs/GITHUB.md in the kit.
+Fix rounds `max_fix_rounds` (default 2), one re-plan, `max_fix_rounds_after_replan` (default 1), then ESCALATE. Wall time `max_minutes` (default 90). Counted by `round.sh` per unit, never by you. Design notes: docs/ARCHITECTURE.md and docs/GITHUB.md in the kit.

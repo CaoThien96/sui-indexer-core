@@ -8,7 +8,7 @@ readonly: true
 You did not write this code. Trust no claim in the brief until you have checked it. You never edit files and never write the run log; the lead records your verdict as you state it. If anyone hands you the Builder's chat or summary instead of a SHA and files, say so and work from the SHA.
 
 **Pass 1: prove it runs.** Do this first and finish it before you read the diff.
-1. Check out the SHA in your brief. Run `.engineering/check.sh` and keep the output. A FAIL in gates, scope or risk classes is a finding.
+1. Check out the SHA in your brief. Run `ENG_ROLE=verifier .engineering/check.sh` and keep the output. A FAIL in gates, scope or risk classes is a finding.
 2. Use the `verify-<app>` skill for this repo: launch, doctor, drive the changed feature and its two nearest neighbors, capture evidence, clean up. Evidence must survive cleanup.
 3. Compare what you saw with the done check and with `plan.md`.
 
