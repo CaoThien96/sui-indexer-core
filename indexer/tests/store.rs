@@ -68,11 +68,36 @@ fn put_interrupted_before_rename_leaves_no_blob_and_temp_is_swept() {
     assert_eq!(store.list_blobs().unwrap(), Vec::<u64>::new());
     assert_eq!(store.get_blob(7).unwrap(), None);
 
-    // A restart sweeps the temp.
+    // Reopening in this same (still alive) process keeps the temp: its owner pid is alive,
+    // so a concurrent live/backfill writer sharing the store never loses its temp.
     drop(store);
     let store = FsStore::open(dir.path()).unwrap();
-    assert!(names_in(dir.path()).iter().all(|n| !n.contains(".tmp-")));
+    assert!(
+        dir.path().join(&temps[0]).exists(),
+        "reopen swept a temp owned by a live pid: {}",
+        temps[0]
+    );
     assert_eq!(store.list_blobs().unwrap(), Vec::<u64>::new());
+
+    // A restart after a crash: the temp's owner pid is dead, so open sweeps it.
+    let mut child = std::process::Command::new("true").spawn().unwrap();
+    let dead = child.id();
+    child.wait().unwrap();
+    let stale = dir.path().join(format!("8.binpb.zst.tmp-{dead}-0"));
+    std::fs::write(&stale, b"stale").unwrap();
+    drop(store);
+    let store = FsStore::open(dir.path()).unwrap();
+    assert!(
+        !stale.exists(),
+        "open kept a temp owned by a dead pid {dead}"
+    );
+    assert!(
+        dir.path().join(&temps[0]).exists(),
+        "open swept a temp owned by a live pid: {}",
+        temps[0]
+    );
+    assert_eq!(store.list_blobs().unwrap(), Vec::<u64>::new());
+    assert_eq!(store.get_blob(7).unwrap(), None);
 }
 
 #[test]
