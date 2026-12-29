@@ -22,7 +22,7 @@ PROBE_URL=${PROBE_URL:-https://fullnode.mainnet.sui.io:443}
 
 NAME="" EV="" WORK="" CFG="" BIN=""
 PIDS="" NET_IS_OFF=0 NET_METHOD="" PF_TOKEN="" SUDO_KEEP_PID=""
-CHECK_COUNT=0 CHECK_FAILS=0 FAILED="" NOTES="" FINISHED=0 START_EPOCH=0
+CHECK_COUNT=0 CHECK_FAILS=0 FAILED="" NOTES="" SMOKE="" FINISHED=0 START_EPOCH=0
 BG_PID="" EXIT_RC="" COV_RC=""
 
 now7() { TZ=Asia/Ho_Chi_Minh date '+%Y-%m-%d %H:%M:%S UTC+7'; }
@@ -53,7 +53,9 @@ ev_init() { # ev_init <NN-name>
 }
 
 # run_main <NN-name> <function>: runs the function with set -e, tees everything to stdout.txt,
-# and always ends with one line "PASS <name> ..." or "FAIL <name> ..." (exit 0 or non-zero).
+# and always ends with one line: "PASS <name> ..." (exit 0, the only evidence), "FAIL <name> ..."
+# (exit 1, or 2 when it stopped early), "SMOKE <name> ..." (exit 3: every check passed but a smoke
+# override was set, see smoke()), or exit 130 on INT/TERM.
 run_main() {
   local rc
   ev_init "$1"
@@ -94,11 +96,14 @@ _on_exit() {
     line="FAIL $NAME (stopped early, exit $rc; see stdout.txt)"
   elif [ "$CHECK_COUNT" -eq 0 ]; then
     rc=1; line="FAIL $NAME (no checks ran)"
+  elif [ "$CHECK_FAILS" -eq 0 ] && [ -n "$SMOKE" ]; then
+    rc=3; line="SMOKE $NAME ($CHECK_COUNT checks passed; not evidence:$SMOKE)"
   elif [ "$CHECK_FAILS" -eq 0 ]; then
     rc=0; line="PASS $NAME ($CHECK_COUNT checks)"
   else
     rc=1; line="FAIL $NAME ($CHECK_FAILS of $CHECK_COUNT checks failed:$FAILED)"
   fi
+  case $line in FAIL*) [ -z "$SMOKE" ] || line="$line; smoke:$SMOKE" ;; esac
   [ -z "$NOTES" ] || line="$line; note:$NOTES"
   echo "result=$line" >> "$EV/run-info.txt"
   echo "$line" > "$EV/result.txt"
@@ -108,7 +113,10 @@ _on_exit() {
 
 _cleanup() {
   local p
-  if [ "$NET_IS_OFF" = 1 ]; then log "restoring the network (cleanup)"; net_on; fi
+  if [ "$NET_IS_OFF" = 1 ]; then
+    log "restoring the network (cleanup)"
+    net_on || log "network restore FAILED: run the restore command by hand (scripts/done/README.md, 'The network cut')"
+  fi
   for p in $PIDS; do
     if alive "$p"; then log "cleanup: stopping pid $p"; stop_pid "$p"; fi
   done
@@ -117,6 +125,10 @@ _cleanup() {
 }
 
 note() { NOTES="$NOTES $*;"; log "note: $*"; echo "note: $*" >> "$EV/checks.txt"; }
+
+# smoke <why>: a smoke override is set (shorter or dry run). The run then ends "SMOKE ..." with
+# exit 3 even when every check passes; a failed check still ends "FAIL ..." with exit 1.
+smoke() { SMOKE="$SMOKE $*;"; log "smoke: $*"; echo "smoke: $*" >> "$EV/checks.txt"; }
 
 # check <label> <actual> <op> <expected>; op: eq ne ge le gt lt (ge..lt need integers)
 check() {
@@ -358,6 +370,7 @@ PY
 
 net_off() {
   local dev
+  NET_IS_OFF=1   # first: a cut that fails half way is still restored by _cleanup on exit
   case $NET_METHOD in
     wifi)
       dev=${WIFI_DEV:-$(wifi_dev)}
@@ -374,23 +387,25 @@ net_off() {
       log "DRY_RUN would run (macOS): sudo -n networksetup -setairportpower ${WIFI_DEV:-<wifi-dev>} off; nothing is changed here" ;;
     unshare) ;;
   esac
-  NET_IS_OFF=1
 }
 
+# net_on: non-zero when the restore command failed (NET_IS_OFF then stays 1, so the exit trap
+# tries again and logs the failure).
 net_on() {
-  local dev
+  local dev rc=0
   case $NET_METHOD in
     wifi)
       dev=${WIFI_DEV:-$(wifi_dev)}
-      _run_or_print sudo -n networksetup -setairportpower "$dev" on ;;
+      _run_or_print sudo -n networksetup -setairportpower "$dev" on || rc=$? ;;
     pf)
-      _run_or_print sudo -n pfctl -a com.apple/suix-done -F all
+      _run_or_print sudo -n pfctl -a com.apple/suix-done -F all || rc=$?
       if [ -n "$PF_TOKEN" ]; then sudo -n pfctl -X "$PF_TOKEN" >/dev/null 2>&1 || true; fi ;;
     dry)
       log "DRY_RUN would run (macOS): sudo -n networksetup -setairportpower ${WIFI_DEV:-<wifi-dev>} on" ;;
     unshare) ;;
   esac
-  NET_IS_OFF=0
+  [ "$rc" -ne 0 ] || NET_IS_OFF=0
+  return "$rc"
 }
 
 # offline <cmd...>: runs the command with the network cut (unshare: in its own empty network
