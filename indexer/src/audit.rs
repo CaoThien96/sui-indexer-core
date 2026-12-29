@@ -15,6 +15,7 @@ use crate::coverage::fast_report;
 use crate::read::PLAIN_SUFFIX;
 use crate::read::check_file;
 use crate::read::config_path;
+use crate::read::objects_line;
 use crate::read::scan_dir;
 use crate::store::BLOB_SUFFIX;
 use crate::store::FsStore;
@@ -44,6 +45,10 @@ pub struct DecodeReport {
     pub decode_failures: Vec<(u64, String)>,
     pub link_ok: u64,
     pub link_failures: Vec<(u64, String)>,
+    /// Object counts, as in `suix read` (object failures are in `decode_failures`).
+    pub objects_checked: u64,
+    pub objects_unchecked: u64,
+    pub objects_failed: u64,
 }
 
 impl AuditReport {
@@ -76,6 +81,13 @@ impl AuditReport {
             );
         }
         s
+    }
+
+    /// The object-count line printed after `line()` with `--decode`.
+    pub fn objects_line(&self) -> Option<String> {
+        self.decode
+            .as_ref()
+            .map(|d| objects_line(d.objects_checked, d.objects_unchecked, d.objects_failed))
     }
 }
 
@@ -117,7 +129,17 @@ pub fn audit(root: &Path, decode: bool) -> anyhow::Result<AuditReport> {
             };
             d.decoded += 1;
             match check_file(&root.join(name), compressed, n) {
+                Ok(c) if !c.objects.failures.is_empty() => {
+                    d.objects_checked += c.objects.checked;
+                    d.objects_unchecked += c.objects.unchecked;
+                    d.objects_failed += c.objects.failures.len() as u64;
+                    d.decode_failures
+                        .extend(c.objects.failures.into_iter().map(|r| (n, r)));
+                    prev = None;
+                }
                 Ok(c) => {
+                    d.objects_checked += c.objects.checked;
+                    d.objects_unchecked += c.objects.unchecked;
                     match crate::read::link_check(prev, n, &c) {
                         Some(None) => d.link_ok += 1,
                         Some(Some(reason)) => d.link_failures.push((n, reason)),
@@ -176,6 +198,9 @@ pub async fn run(config: Option<&Path>, json: bool, decode: bool) -> anyhow::Res
             }
         }
         println!("{}", report.line());
+        if let Some(line) = report.objects_line() {
+            println!("{line}");
+        }
     }
     Ok(if report.ok() {
         ExitCode::SUCCESS
