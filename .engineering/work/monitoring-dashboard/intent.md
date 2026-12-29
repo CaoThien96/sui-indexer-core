@@ -61,6 +61,7 @@ Only Thien, on his own machine (his answer, 2026-12-29). Affected systems: the r
 - Only Thien uses it, on his own machine, with controls for pause/resume and archive streams (Thien, 2026-12-29 20:28).
 - Values shown: the six groups in Scope (Thien, 2026-12-29 20:28).
 - Realtime means every value refreshes every 1 s, with history charts (Thien, 2026-12-29 20:28).
+- Pause keeps today's behavior: it stops archive fetches only, and the live full node stream keeps running (Thien, 2026-12-29 20:31).
 - BA default, Thien may change at PR review: alerts appear on the page only, with no outside notification.
 - BA default, Thien may change at PR review: alert when lag > 60 s (spec R1), when store_bytes ≥ 90% of store_max_bytes, or when free space < 10 GB (live stops below live_min_free_bytes, 5 GB; indexer/src/config.rs:56-57).
 - BA default, Thien may change at PR review: history is kept for 24 h.
@@ -73,8 +74,7 @@ Only Thien, on his own machine (his answer, 2026-12-29). Affected systems: the r
 5. How to keep the dashboard reachable only from this machine. Eng Architect.
 6. How to refresh every 1 s without the disk recount or full node calls slowing live ingestion. Eng Architect.
 7. Stack for the dashboard. Eng Architect.
-8. Whether pause should also stop the live full node stream, or only show that live keeps advancing while paused. Thien, if he wants more than today's `paused` behavior.
-9. Confirm the three BA defaults (page-only alerts, thresholds, 24 h history). Thien at PR review.
+8. Confirm the three BA defaults (page-only alerts, thresholds, 24 h history). Thien at PR review.
 
 ## Done check for Eng Lead
 On Thien's machine, with `suix live` and `suix backfill` running, every acceptance criterion above passes, with screen captures and command outputs saved as evidence.
