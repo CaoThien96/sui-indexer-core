@@ -1,16 +1,17 @@
 //! `suix live` (spec Flow 1): an untasked framework Indexer on FsStore with one concurrent
 //! pipeline (copy of the stock blob mask). Streaming = full node (D8); ingestion and gap fill = archive.
 //! First start records L0 = full node tip in `_suix/state.json`; later starts resume from the
-//! committed watermark. Stops cleanly when free space drops below `live_min_free_bytes`.
+//! committed watermark. Keeps committing past `backfill_max_bytes`; stops cleanly (watermark
+//! committed, exit 0, log `live stopped: disk`) at `store_max_bytes` or when free space drops below
+//! `live_min_free_bytes` (plan.md Unit 5, [`cap`]). Nothing is deleted.
 //!
 //! Archive fetches (ingestion and gap fill) go through [`archive_client`]: one [`Throttle`] per
 //! process that follows control.toml (plan.md Unit 4w). Backfill and verify-chunk build theirs the
 //! same way. The framework's own ingest concurrency is fixed at max_streams_cap, so the throttle
 //! alone decides how many fetches run.
 
-use std::path::Path;
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
+use std::sync::OnceLock;
 use std::sync::atomic::AtomicU64;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
@@ -35,6 +36,10 @@ use tracing::info;
 use tracing::warn;
 
 use crate::blob::BlobPipeline;
+use crate::cap;
+use crate::cap::DiskCheck;
+use crate::cap::Limits;
+use crate::cap::Stop;
 use crate::config::Config;
 use crate::control;
 use crate::control::Control;
@@ -45,7 +50,6 @@ use crate::throttle::Throttled;
 
 const LIVE_BYTES: &str = "live_bytes";
 const LIVE_BYTES_EVERY: Duration = Duration::from_secs(60);
-const DISK_CHECK_EVERY: Duration = Duration::from_secs(10);
 /// Largest archive answer accepted; the framework's own limit (MAX_GRPC_MESSAGE_SIZE_BYTES is
 /// crate-private there).
 const MAX_GRPC_MESSAGE_BYTES: usize = 128 * 1024 * 1024;
@@ -103,6 +107,15 @@ pub fn throttled_client<C: IngestionClientTrait + 'static>(
     (client, throttle)
 }
 
+/// How `suix live` ended without an error (both exit 0).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LiveEnd {
+    /// Signal or framework end.
+    Stopped,
+    /// The disk cap stopped it (store_max_bytes or live_min_free_bytes); watermark committed.
+    Disk(Stop),
+}
+
 pub async fn run(cfg: &Config) -> anyhow::Result<()> {
     let store = FsStore::open(&cfg.store_dir)?;
     let state = match store.read_state()? {
@@ -116,7 +129,6 @@ pub async fn run(cfg: &Config) -> anyhow::Result<()> {
     };
     info!(l0 = state.l0, store_dir = %cfg.store_dir.display(), "suix live starting");
 
-    let bytes = Arc::new(AtomicU64::new(live_bytes_at_start(&store, state.l0)?));
     let ingestion_config = ingestion_config(cfg);
     let registry = prometheus::Registry::new();
     let (archive, _throttle) = archive_client(cfg, IngestionMetrics::new(None, &registry))?;
@@ -125,18 +137,54 @@ pub async fn run(cfg: &Config) -> anyhow::Result<()> {
         ingestion_config.streaming_connection_timeout(),
         ingestion_config.streaming_statement_timeout(),
     ));
-    // No separate gap-fill client: gaps before a new stream are filled by the throttled archive
-    // client (spec Flow 1).
+    match run_with(
+        cfg,
+        store,
+        state.l0,
+        archive,
+        Some(streaming),
+        DiskCheck::statvfs(),
+    )
+    .await?
+    {
+        LiveEnd::Disk(stop) => info!(%stop, "live stopped: disk"),
+        LiveEnd::Stopped => info!("live stopped"),
+    }
+    Ok(())
+}
+
+/// The live pipeline from `l0` on `store` with the given clients, until a signal or the disk cap
+/// (re-checked every `disk.every` against [`Limits::live`]). No separate gap-fill client: gaps
+/// before a new stream are filled by the archive client (spec Flow 1).
+pub async fn run_with(
+    cfg: &Config,
+    store: FsStore,
+    l0: u64,
+    archive: IngestionClient,
+    streaming: Option<ArcStreamingClient>,
+    disk: DiskCheck,
+) -> anyhow::Result<LiveEnd> {
+    let bytes = Arc::new(AtomicU64::new(live_bytes_at_start(&store, l0)?));
+    let at_start = cap::tracked(&store, l0, bytes.load(Ordering::Relaxed))?;
+    info!(
+        chunks = at_start.chunks,
+        live = at_start.live,
+        partial = at_start.partial,
+        total = at_start.total(),
+        store_max_bytes = cfg.store_max_bytes,
+        "store bytes at start"
+    );
+    let registry = prometheus::Registry::new();
     let mut indexer = Indexer::with_ingestion_clients(
         store.clone(),
         IndexerArgs {
-            first_checkpoint: Some(state.l0),
+            first_checkpoint: Some(l0),
             ..Default::default()
         },
         archive,
-        Some(streaming),
+        streaming,
         None,
-        ingestion_config,
+        ingestion_config(cfg),
         None,
         &registry,
     )
@@ -148,26 +196,25 @@ pub async fn run(cfg: &Config) -> anyhow::Result<()> {
         )
         .await?;
 
-    let disk_stop = Arc::new(AtomicBool::new(false));
+    let disk_stop = Arc::new(OnceLock::new());
     let aux = Service::new()
         .spawn_aborting(save_bytes_loop(store.clone(), bytes.clone()))
         .spawn_aborting(disk_watchdog(
-            cfg.store_dir.clone(),
-            cfg.live_min_free_bytes,
+            store.clone(),
+            l0,
+            bytes.clone(),
+            Limits::live(cfg),
+            disk,
             disk_stop.clone(),
         ));
     let result = indexer.run().await?.attach(aux).main().await;
 
     store.write_counter(LIVE_BYTES, bytes.load(Ordering::Relaxed))?;
-    if disk_stop.load(Ordering::SeqCst) {
-        info!("live stopped: disk");
-        return Ok(());
+    if let Some(&stop) = disk_stop.get() {
+        return Ok(LiveEnd::Disk(stop));
     }
     match result {
-        Ok(()) | Err(ServiceError::Terminated) => {
-            info!("live stopped");
-            Ok(())
-        }
+        Ok(()) | Err(ServiceError::Terminated) => Ok(LiveEnd::Stopped),
         Err(ServiceError::Aborted) => anyhow::bail!("live aborted (grace period elapsed)"),
         Err(ServiceError::Task(e)) => Err(e.context("live task failed")),
     }
@@ -208,37 +255,22 @@ async fn save_bytes_loop(store: FsStore, bytes: Arc<AtomicU64>) -> anyhow::Resul
     }
 }
 
+/// Fails (which stops live gracefully, committing the watermark) once the live limits say stop.
+/// Store bytes = chunks.tsv + live's counter + files of open backfill chunks ([`cap::tracked`]).
 async fn disk_watchdog(
-    dir: std::path::PathBuf,
-    min_free: u64,
-    stop: Arc<AtomicBool>,
+    store: FsStore,
+    l0: u64,
+    live: Arc<AtomicU64>,
+    limits: Limits,
+    disk: DiskCheck,
+    stopped: Arc<OnceLock<Stop>>,
 ) -> anyhow::Result<()> {
-    loop {
-        match free_bytes(&dir) {
-            Ok(free) if free < min_free => {
-                error!(free, min_free, "free space below live_min_free_bytes");
-                stop.store(true, Ordering::SeqCst);
-                anyhow::bail!("live stopped: disk");
-            }
-            Ok(_) => {}
-            Err(e) => warn!("free space check: {e:#}"),
-        }
-        tokio::time::sleep(DISK_CHECK_EVERY).await;
-    }
-}
-
-/// Bytes available to unprivileged users on the volume holding `dir`.
-pub fn free_bytes(dir: &Path) -> anyhow::Result<u64> {
-    use std::os::unix::ffi::OsStrExt as _;
-    let c = std::ffi::CString::new(dir.as_os_str().as_bytes())?;
-    let mut s = std::mem::MaybeUninit::<libc::statvfs>::uninit();
-    // SAFETY: c is a valid NUL-terminated path and s points to writable statvfs storage.
-    let rc = unsafe { libc::statvfs(c.as_ptr(), s.as_mut_ptr()) };
-    if rc != 0 {
-        return Err(std::io::Error::last_os_error()).context("statvfs");
-    }
-    // SAFETY: statvfs returned 0, so s is initialized.
-    let s = unsafe { s.assume_init() };
-    #[allow(clippy::unnecessary_cast)]
-    Ok(s.f_bavail as u64 * s.f_frsize as u64)
+    let dir = store.root().to_path_buf();
+    let stop = cap::watch(dir, limits, disk, || {
+        Ok(cap::tracked(&store, l0, live.load(Ordering::Relaxed))?.total())
+    })
+    .await;
+    error!(%stop, "disk cap: stopping live");
+    let _ = stopped.set(stop);
+    anyhow::bail!("live stopped: disk ({stop})")
 }

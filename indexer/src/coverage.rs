@@ -25,7 +25,8 @@ pub struct Coverage {
     /// Missing ranges inside [floor (or lowest stored), live hi], inclusive.
     pub missing: Vec<[u64; 2]>,
     pub stored_checkpoints: u64,
-    /// live_bytes + finished chunk bytes (chunks.tsv).
+    /// Recounted from disk (`cap::recount`): chunks.tsv bytes + file sizes of live and of started,
+    /// unfinished chunks. The persisted live_bytes counter is not read (N1).
     pub store_bytes: u64,
     pub live_hi: Option<u64>,
     pub live_hi_timestamp_ms: Option<u64>,
@@ -136,7 +137,7 @@ pub fn fast_report(root: &Path) -> anyhow::Result<Coverage> {
         ranges: stored.iter().map(|&(a, b)| [a, b]).collect(),
         missing: missing.iter().map(|&(a, b)| [a, b]).collect(),
         stored_checkpoints: stored.iter().map(|(a, b)| b - a + 1).sum(),
-        store_bytes: store.read_counter("live_bytes")? + chunk_bytes(root)?,
+        store_bytes: crate::cap::recount(&store, state.as_ref().map_or(0, |s| s.l0))?.total(),
         live_hi,
         live_hi_timestamp_ms: live_ts,
         lag_s: live_ts.map(|t| ((now_ms - t as f64) / 1000.0).max(0.0)),
@@ -144,20 +145,6 @@ pub fn fast_report(root: &Path) -> anyhow::Result<Coverage> {
         lag_cp_fullnode: None,
         fullnode_error: None,
     })
-}
-
-/// Sum of the bytes column of `_suix/chunks.tsv` (lo, hi, bytes, finished_at); 0 when absent.
-fn chunk_bytes(root: &Path) -> anyhow::Result<u64> {
-    let path = root.join("_suix").join("chunks.tsv");
-    let text = match std::fs::read_to_string(&path) {
-        Ok(t) => t,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(0),
-        Err(e) => return Err(e.into()),
-    };
-    Ok(text
-        .lines()
-        .filter_map(|l| l.split('\t').nth(2)?.parse::<u64>().ok())
-        .sum())
 }
 
 /// Adds the full node's checkpoint height and the live lag in checkpoints.

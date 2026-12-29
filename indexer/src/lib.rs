@@ -2,6 +2,7 @@
 //! live in this library so integration tests in tests/ can reach them.
 
 pub mod blob;
+pub mod cap;
 pub mod config;
 pub mod coverage;
 pub mod live;
