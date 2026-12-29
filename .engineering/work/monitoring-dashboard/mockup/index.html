@@ -1,0 +1,377 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>suix monitoring - design prototype (example data)</title>
+<link rel="icon" href="data:,">
+<style>
+  :root {
+    --bg: #0f141b;
+    --card: #171e28;
+    --card2: #1d2633;
+    --line: #2a3545;
+    --text: #e6edf5;
+    --muted: #93a1b3;
+    --ok: #3ecf8e;
+    --okbg: #12301f;
+    --warn: #f5b942;
+    --warnbg: #3a2c0d;
+    --bad: #ff6b6b;
+    --badbg: #3b1719;
+    --blue: #5aa9ff;
+    --violet: #b28dff;
+    --missing: #3a4556;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; background: var(--bg); color: var(--text); }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    font-size: 15px; line-height: 1.45;
+    overflow-x: hidden;
+  }
+  .banner {
+    background: repeating-linear-gradient(135deg, #f5b942 0 18px, #e0a52f 18px 36px);
+    color: #1b1403; font-weight: 800; letter-spacing: .04em;
+    text-align: center; padding: 10px 12px; font-size: 15px;
+  }
+  header.top {
+    display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: baseline; justify-content: space-between;
+    padding: 14px 16px 6px;
+  }
+  header.top h1 { font-size: 20px; margin: 0; }
+  header.top .meta { color: var(--muted); font-size: 13px; }
+  main { padding: 8px 12px 28px; max-width: 1440px; margin: 0 auto; }
+  h2 { font-size: 14px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); margin: 18px 4px 8px; }
+  .card {
+    background: var(--card); border: 1px solid var(--line); border-radius: 12px;
+    padding: 14px; min-width: 0;
+  }
+  .card h3 { margin: 0 0 10px; font-size: 16px; display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .card h3 .sub { font-size: 12px; color: var(--muted); font-weight: 500; }
+  .grid { display: grid; grid-template-columns: 1fr; gap: 12px; }
+  .kv { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 12px; align-items: baseline; }
+  .kv dt { color: var(--muted); min-width: 0; overflow-wrap: anywhere; }
+  .kv dt code, code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .92em; color: #c9d6e6; }
+  .kv dd { margin: 0; font-variant-numeric: tabular-nums; font-weight: 600; text-align: right; overflow-wrap: anywhere; }
+  .big { font-size: 26px; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1.15; }
+  .tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 10px; }
+  .tile { background: var(--card2); border-radius: 10px; padding: 10px; min-width: 0; }
+  .tile .k { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+  .tile .k code { font-size: 12px; }
+  .pill { display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: 12px; font-weight: 700; white-space: nowrap; }
+  .pill.ok { background: var(--okbg); color: var(--ok); border: 1px solid #1f5a3a; }
+  .pill.bad { background: var(--badbg); color: var(--bad); border: 1px solid #6e2a2d; }
+  .pill.warn { background: var(--warnbg); color: var(--warn); border: 1px solid #6b5316; }
+  .pill.off { background: #26303d; color: var(--muted); border: 1px solid var(--line); }
+  .alerts { display: grid; grid-template-columns: 1fr; gap: 10px; }
+  .alert { border-radius: 12px; padding: 12px 14px; border: 1px solid var(--line); background: var(--card); display: grid; gap: 4px; }
+  .alert.firing { border-color: #8a3336; background: linear-gradient(180deg, #2a1517, var(--card)); }
+  .alert .row { display: flex; justify-content: space-between; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .alert .name { font-weight: 700; }
+  .alert .detail { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+  .bar { position: relative; height: 18px; border-radius: 6px; background: var(--missing); overflow: hidden; margin: 6px 0 4px; }
+  .bar .seg { position: absolute; top: 0; bottom: 0; }
+  .seg.stored { background: var(--blue); }
+  .seg.live { background: var(--ok); }
+  .legend { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 12px; color: var(--muted); margin: 2px 0 8px; }
+  .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 5px; vertical-align: -1px; }
+  .axis { display: flex; justify-content: space-between; font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; gap: 8px; }
+  .ranges { list-style: none; margin: 8px 0 0; padding: 0; font-size: 13px; }
+  .ranges li { display: flex; flex-wrap: wrap; gap: 2px 10px; align-items: baseline; padding: 5px 2px; border-bottom: 1px solid var(--line); font-variant-numeric: tabular-nums; }
+  .ranges .tag { flex: 0 0 auto; color: var(--muted); min-width: 128px; }
+  .ranges .tag::before { content: ""; display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 6px; }
+  .ranges .tag.stored::before { background: var(--blue); }
+  .ranges .tag.missing::before { background: var(--missing); border: 1px solid #55627a; }
+  .ranges .rng { white-space: nowrap; font-weight: 600; }
+  .ranges .cnt { margin-left: auto; white-space: nowrap; color: var(--muted); }
+  .meter { position: relative; height: 22px; background: var(--card2); border-radius: 7px; overflow: hidden; margin: 8px 0 4px; border: 1px solid var(--line); }
+  .meter .fill { position: absolute; left: 0; top: 0; bottom: 0; background: linear-gradient(90deg, #3b82d6, var(--warn)); }
+  .meter .thr { position: absolute; top: -2px; bottom: -2px; width: 2px; background: var(--bad); }
+  .meter.free .fill { background: var(--ok); }
+  .note { font-size: 13px; color: var(--muted); margin: 8px 0 0; }
+  .note strong { color: var(--text); }
+  .callout { margin-top: 10px; padding: 10px 12px; border-radius: 10px; background: #14263a; border: 1px solid #24466b; font-size: 13.5px; }
+  .controls { display: grid; gap: 12px; }
+  .ctl { background: var(--card2); border-radius: 10px; padding: 12px; }
+  .ctl .lbl { font-weight: 600; margin-bottom: 8px; display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+  .btns { display: flex; gap: 8px; flex-wrap: wrap; }
+  button, input[type=number] {
+    font: inherit; min-height: 44px; border-radius: 10px; border: 1px solid var(--line);
+    background: #243041; color: var(--text); padding: 8px 16px;
+  }
+  button { cursor: not-allowed; font-weight: 600; flex: 1 1 120px; }
+  button.primary { background: #2b4a70; border-color: #3a6499; }
+  button:disabled, input:disabled { opacity: .7; }
+  .stepper { display: flex; gap: 8px; align-items: center; }
+  .stepper button { flex: 0 0 48px; padding: 8px 0; font-size: 20px; }
+  .stepper input[type=number] { width: 90px; text-align: center; font-size: 18px; font-weight: 700; }
+  .proc { display: grid; gap: 8px; }
+  .proc .p { background: var(--card2); border-radius: 10px; padding: 10px; }
+  .proc .p .row { display: flex; justify-content: space-between; gap: 8px; align-items: center; }
+  .proc .err { font-size: 13px; color: var(--muted); margin-top: 4px; overflow-wrap: anywhere; }
+  .proc .err code { color: #f0c9c9; }
+  .charts { display: grid; grid-template-columns: 1fr; gap: 12px; }
+  .chart svg { width: 100%; height: auto; display: block; }
+  .chart .cap { font-size: 12px; color: var(--muted); margin-top: 4px; }
+  footer { color: var(--muted); font-size: 12px; padding: 8px 16px 24px; text-align: center; }
+  @media (min-width: 760px) {
+    main { padding: 8px 20px 32px; }
+    .alerts { grid-template-columns: repeat(3, 1fr); }
+    .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .charts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .span2 { grid-column: span 2; }
+  }
+  @media (min-width: 1180px) {
+    .grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .span2 { grid-column: span 2; }
+    .span3 { grid-column: span 3; }
+  }
+</style>
+</head>
+<body>
+<div class="banner" role="note">EXAMPLE DATA - static design prototype, no logic</div>
+
+<header class="top">
+  <h1>suix monitoring</h1>
+  <div class="meta">Local page on this machine only · refreshes every 1 s (design) · snapshot 2026-12-29 22:50:00 UTC+7 · all values are example data</div>
+</header>
+
+<main>
+  <h2>Alerts</h2>
+  <section class="alerts" aria-label="Alerts">
+    <div class="alert">
+      <div class="row"><span class="name">Live lag</span><span class="pill ok">OK</span></div>
+      <div class="detail">Fires when <code>lag_s</code> &gt; 60 s. Now: <code>lag_s</code> = 1.6 s.</div>
+    </div>
+    <div class="alert firing">
+      <div class="row"><span class="name">Store near 50 GB cap</span><span class="pill bad">FIRING</span></div>
+      <div class="detail">Fires when <code>store_bytes</code> ≥ 90% of <code>store_max_bytes</code> (45,000,000,000). Now: 45,600,000,000 = 91.2% of 50 GB. Since 21:58 UTC+7.</div>
+    </div>
+    <div class="alert">
+      <div class="row"><span class="name">Free disk low</span><span class="pill ok">OK</span></div>
+      <div class="detail">Fires when free space on the store volume &lt; 10 GB. Now: 62.4 GB free.</div>
+    </div>
+  </section>
+
+  <h2>Status</h2>
+  <section class="grid">
+
+    <div class="card">
+      <h3>Live <span class="pill ok">running</span></h3>
+      <div class="tiles">
+        <div class="tile"><div class="k">tip · <code>fullnode_height</code></div><div class="big">361,150,842</div></div>
+        <div class="tile"><div class="k">latest stored · <code>live_hi</code></div><div class="big">361,150,840</div></div>
+        <div class="tile"><div class="k">lag · <code>lag_s</code></div><div class="big">1.6 s</div></div>
+        <div class="tile"><div class="k">lag · <code>lag_cp_fullnode</code></div><div class="big">2 cp</div></div>
+      </div>
+      <dl class="kv">
+        <dt><code>live_hi</code> time</dt><dd>22:49:58 UTC+7</dd>
+        <dt>lag alert threshold</dt><dd><code>lag_s</code> &gt; 60 s</dd>
+      </dl>
+    </div>
+
+    <div class="card span2">
+      <h3>Backfill <span class="pill ok">running</span></h3>
+      <div class="tiles">
+        <div class="tile"><div class="k">progress · stored in [floor, l0) / (l0 − floor)</div><div class="big">0.0040%</div><div class="k">11,800 of 292,468,780 checkpoints</div></div>
+        <div class="tile"><div class="k">current chunk 361,119,841 – 361,129,840</div><div class="big">18.0%</div><div class="k">1,800 of 10,000 checkpoints</div></div>
+      </div>
+      <div class="legend"><span><i style="background:var(--blue)"></i>stored (backfill)</span><span><i style="background:var(--ok)"></i>stored (live, from l0)</span><span><i style="background:var(--missing)"></i>missing</span></div>
+      <div style="font-size:12px;color:var(--muted)">Overview: floor → tip</div>
+      <div class="bar" aria-label="Overview of stored and missing ranges from floor to tip">
+        <div class="seg stored" style="right:0;width:6px"></div>
+      </div>
+      <div class="axis"><span>floor 68,671,061</span><span>stored data sits at the right edge</span><span>tip 361,150,842</span></div>
+      <div style="font-size:12px;color:var(--muted);margin-top:8px">Zoom: 361,119,841 → live_hi 361,150,840</div>
+      <div class="bar" aria-label="Zoomed stored and missing ranges">
+        <div class="seg stored" style="left:0%;width:5.806%"></div>
+        <div class="seg stored" style="left:32.258%;width:32.258%"></div>
+        <div class="seg live" style="left:64.516%;width:35.484%"></div>
+        <div style="position:absolute;top:0;bottom:0;left:64.516%;width:2px;background:#fff"></div>
+      </div>
+      <div class="axis"><span>361,119,841</span><span>l0 361,139,841</span><span>361,150,840</span></div>
+      <ul class="ranges">
+        <li><span class="tag stored">stored · <code>ranges</code></span><span class="rng">361,119,841 – 361,121,640</span><span class="cnt">1,800 cp</span></li>
+        <li><span class="tag stored">stored · <code>ranges</code></span><span class="rng">361,129,841 – 361,150,840</span><span class="cnt">21,000 cp</span></li>
+        <li><span class="tag missing">missing · <code>missing</code></span><span class="rng">68,671,061 – 361,119,840</span><span class="cnt">292,448,780 cp</span></li>
+        <li><span class="tag missing">missing · <code>missing</code></span><span class="rng">361,121,641 – 361,129,840</span><span class="cnt">8,200 cp</span></li>
+      </ul>
+      <dl class="kv" style="margin-top:10px">
+        <dt><code>stored_checkpoints</code></dt><dd>22,800</dd>
+        <dt><code>floor</code></dt><dd>68,671,061</dd>
+        <dt><code>l0</code> (first live checkpoint)</dt><dd>361,139,841</dd>
+      </dl>
+    </div>
+
+    <div class="card">
+      <h3>Storage <span class="pill bad">91.2% of cap</span></h3>
+      <div style="font-size:12px;color:var(--muted)"><code>store_bytes</code> vs <code>store_max_bytes</code></div>
+      <div class="big">45,600,000,000 <span style="font-size:14px;color:var(--muted);font-weight:500">/ 50,000,000,000</span></div>
+      <div class="meter" aria-label="store_bytes 91.2 percent of 50 GB">
+        <div class="fill" style="width:91.2%"></div>
+        <div class="thr" style="left:90%"></div>
+      </div>
+      <div class="axis"><span>0</span><span style="color:var(--bad)">▲ 90% alert (45 GB)</span><span>50 GB cap</span></div>
+      <div style="font-size:12px;color:var(--muted);margin-top:12px">free space on store volume</div>
+      <div class="big">62.4 GB</div>
+      <div class="meter free" aria-label="free disk 62.4 GB">
+        <div class="fill" style="width:57.8%"></div>
+        <div class="thr" style="left:9.26%"></div>
+      </div>
+      <div class="axis"><span>0</span><span style="color:var(--bad)">▲ 10 GB alert</span><span>108 GB volume (example)</span></div>
+      <p class="note">22,800 stored checkpoints × about 2.0 MB each ≈ 45.6 GB. Nothing is deleted when a cap is reached.</p>
+    </div>
+
+    <div class="card">
+      <h3>Processes</h3>
+      <div class="proc">
+        <div class="p">
+          <div class="row"><strong><code>suix live</code></strong><span class="pill ok">running</span></div>
+          <div class="err">latest error: none</div>
+        </div>
+        <div class="p">
+          <div class="row"><strong><code>suix backfill</code></strong><span class="pill ok">running</span></div>
+          <div class="err">latest error: <code>archive HTTP 429 on checkpoint 361,121,602</code> · 21:14 UTC+7 · retried, recovered</div>
+        </div>
+      </div>
+      <p class="note">The page never starts or stops these processes.</p>
+    </div>
+
+    <div class="card">
+      <h3>Archive</h3>
+      <div class="tiles">
+        <div class="tile"><div class="k">streams (current)</div><div class="big">4</div></div>
+        <div class="tile"><div class="k">429 count (last 24 h)</div><div class="big">17</div></div>
+      </div>
+      <dl class="kv">
+        <dt>download rate</dt><dd>7.8 MB/s</dd>
+        <dt><code>max_streams_cap</code></dt><dd>8</dd>
+        <dt><code>start_streams</code></dt><dd>4</dd>
+      </dl>
+    </div>
+
+    <div class="card">
+      <h3>Control values <span class="sub"><code>control.toml</code>, re-read every 5 s</span></h3>
+      <dl class="kv">
+        <dt><code>paused</code></dt><dd>false <span class="pill ok">archive fetching</span></dd>
+        <dt><code>max_streams</code></dt><dd>4</dd>
+      </dl>
+      <div class="controls" style="margin-top:12px">
+        <div class="ctl">
+          <div class="lbl"><span>Pause / resume archive fetches</span><span class="pill off">inert in prototype</span></div>
+          <div class="btns">
+            <button type="button" class="primary" disabled>Pause</button>
+            <button type="button" disabled>Resume</button>
+          </div>
+        </div>
+        <div class="ctl">
+          <div class="lbl"><span>Archive stream count (1..cap, cap = 8)</span><span class="pill off">inert in prototype</span></div>
+          <div class="stepper">
+            <button type="button" disabled aria-label="decrease streams">−</button>
+            <input type="number" value="4" min="1" max="8" step="1" disabled aria-label="archive stream count">
+            <button type="button" disabled aria-label="increase streams">+</button>
+            <button type="button" class="primary" disabled>Apply</button>
+          </div>
+        </div>
+      </div>
+      <div class="callout"><strong>Pause stops archive fetches only; live keeps running.</strong> The live full node stream is not paused, so <code>live_hi</code> can keep advancing while <code>paused = true</code>. A change applies within 10 s.</div>
+    </div>
+
+  </section>
+
+  <h2>History · last 24 h</h2>
+  <section class="charts">
+
+    <div class="card chart">
+      <h3>Live lag <span class="sub"><code>lag_s</code> · now 1.6 s</span></h3>
+      <svg viewBox="0 0 640 200" role="img" aria-label="lag_s over the last 24 hours, example data">
+        <g stroke="#2a3545" stroke-width="1">
+          <line x1="58" y1="172" x2="628" y2="172"/><line x1="58" y1="140" x2="628" y2="140"/><line x1="58" y1="108" x2="628" y2="108"/><line x1="58" y1="76" x2="628" y2="76"/><line x1="58" y1="44" x2="628" y2="44"/><line x1="58" y1="12" x2="628" y2="12"/>
+        </g>
+        <g fill="#93a1b3" font-size="12" text-anchor="end" font-family="sans-serif">
+          <text x="52" y="176">0 s</text><text x="52" y="144">1 s</text><text x="52" y="112">2 s</text><text x="52" y="80">3 s</text><text x="52" y="48">4 s</text><text x="52" y="16">5 s</text>
+        </g>
+        <path d="M58.0,172.0 L58.0,127.9 L63.9,129.1 L69.9,115.3 L75.8,125.9 L81.8,113.3 L87.7,115.4 L93.6,120.9 L99.6,109.9 L105.5,120.0 L111.4,111.2 L117.4,119.9 L123.3,70.8 L129.2,44.2 L135.2,57.7 L141.1,125.5 L147.1,125.8 L153.0,119.4 L158.9,114.9 L164.9,125.9 L170.8,132.5 L176.8,121.8 L182.7,144.7 L188.6,128.2 L194.6,142.1 L200.5,146.1 L206.4,147.0 L212.4,142.4 L218.3,130.3 L224.2,143.3 L230.2,132.6 L236.1,129.3 L242.1,132.9 L248.0,126.4 L253.9,134.6 L259.9,132.0 L265.8,126.0 L271.8,112.9 L277.7,116.4 L283.6,117.0 L289.6,109.4 L295.5,111.3 L301.4,114.2 L307.4,103.0 L313.3,105.6 L319.2,116.8 L325.2,110.8 L331.1,113.7 L337.1,108.0 L343.0,113.7 L348.9,126.2 L354.9,113.4 L360.8,135.4 L366.8,131.3 L372.7,126.1 L378.6,141.8 L384.6,136.0 L390.5,147.4 L396.4,134.2 L402.4,132.5 L408.3,136.6 L414.2,129.2 L420.2,140.7 L426.1,130.6 L432.1,130.9 L438.0,129.0 L443.9,129.3 L449.9,118.0 L455.8,113.0 L461.8,120.8 L467.7,114.0 L473.6,125.2 L479.6,108.9 L485.5,108.4 L491.4,99.5 L497.4,102.6 L503.3,114.4 L509.2,112.5 L515.2,106.9 L521.1,122.6 L527.1,114.5 L533.0,123.1 L538.9,126.6 L544.9,130.5 L550.8,117.3 L556.8,134.3 L562.7,134.3 L568.6,133.6 L574.6,125.0 L580.5,144.6 L586.4,137.9 L592.4,136.7 L598.3,129.7 L604.2,131.2 L610.2,129.7 L616.1,141.9 L622.1,137.4 L628.0,120.8 L628.0,172.0 Z" fill="#5aa9ff" opacity="0.18"/>
+        <polyline points="58.0,127.9 63.9,129.1 69.9,115.3 75.8,125.9 81.8,113.3 87.7,115.4 93.6,120.9 99.6,109.9 105.5,120.0 111.4,111.2 117.4,119.9 123.3,70.8 129.2,44.2 135.2,57.7 141.1,125.5 147.1,125.8 153.0,119.4 158.9,114.9 164.9,125.9 170.8,132.5 176.8,121.8 182.7,144.7 188.6,128.2 194.6,142.1 200.5,146.1 206.4,147.0 212.4,142.4 218.3,130.3 224.2,143.3 230.2,132.6 236.1,129.3 242.1,132.9 248.0,126.4 253.9,134.6 259.9,132.0 265.8,126.0 271.8,112.9 277.7,116.4 283.6,117.0 289.6,109.4 295.5,111.3 301.4,114.2 307.4,103.0 313.3,105.6 319.2,116.8 325.2,110.8 331.1,113.7 337.1,108.0 343.0,113.7 348.9,126.2 354.9,113.4 360.8,135.4 366.8,131.3 372.7,126.1 378.6,141.8 384.6,136.0 390.5,147.4 396.4,134.2 402.4,132.5 408.3,136.6 414.2,129.2 420.2,140.7 426.1,130.6 432.1,130.9 438.0,129.0 443.9,129.3 449.9,118.0 455.8,113.0 461.8,120.8 467.7,114.0 473.6,125.2 479.6,108.9 485.5,108.4 491.4,99.5 497.4,102.6 503.3,114.4 509.2,112.5 515.2,106.9 521.1,122.6 527.1,114.5 533.0,123.1 538.9,126.6 544.9,130.5 550.8,117.3 556.8,134.3 562.7,134.3 568.6,133.6 574.6,125.0 580.5,144.6 586.4,137.9 592.4,136.7 598.3,129.7 604.2,131.2 610.2,129.7 616.1,141.9 622.1,137.4 628.0,120.8" fill="none" stroke="#5aa9ff" stroke-width="2"/>
+        <g fill="#93a1b3" font-size="12" text-anchor="middle" font-family="sans-serif">
+          <text x="58" y="192">-24 h</text><text x="200.5" y="192">-18 h</text><text x="343" y="192">-12 h</text><text x="485.5" y="192">-6 h</text><text x="616" y="192">now</text>
+        </g>
+      </svg>
+      <div class="cap">Scale 0–5 s. The alert threshold (lag_s &gt; 60 s) is far above this scale; lag stayed under 4 s in this example.</div>
+    </div>
+
+    <div class="card chart">
+      <h3>Store size <span class="sub"><code>store_bytes</code> · now 45.6 GB</span></h3>
+      <svg viewBox="0 0 640 200" role="img" aria-label="store_bytes over the last 24 hours, example data">
+        <g stroke="#2a3545" stroke-width="1">
+          <line x1="58" y1="172" x2="628" y2="172"/><line x1="58" y1="132" x2="628" y2="132"/><line x1="58" y1="92" x2="628" y2="92"/><line x1="58" y1="52" x2="628" y2="52"/><line x1="58" y1="12" x2="628" y2="12"/>
+        </g>
+        <g fill="#93a1b3" font-size="12" text-anchor="end" font-family="sans-serif">
+          <text x="52" y="176">30 GB</text><text x="52" y="136">35 GB</text><text x="52" y="96">40 GB</text><text x="52" y="56">45 GB</text><text x="52" y="16">50 GB</text>
+        </g>
+        <line x1="58" y1="52" x2="628" y2="52" stroke="#ff6b6b" stroke-width="1.5" stroke-dasharray="6 4"/>
+        <text x="624" y="47" fill="#ff6b6b" font-size="12" text-anchor="end" font-family="sans-serif">90% alert (45 GB)</text>
+        <line x1="58" y1="12" x2="628" y2="12" stroke="#f5b942" stroke-width="1.5" stroke-dasharray="2 4"/>
+        <path d="M58.0,172.0 L58.0,162.4 L63.9,161.8 L69.9,161.1 L75.8,160.3 L81.8,159.4 L87.7,158.5 L93.6,157.6 L99.6,156.7 L105.5,155.8 L111.4,154.8 L117.4,153.9 L123.3,152.9 L129.2,151.9 L135.2,150.8 L141.1,149.8 L147.1,148.8 L153.0,147.7 L158.9,146.7 L164.9,145.6 L170.8,144.5 L176.8,143.4 L182.7,142.3 L188.6,141.2 L194.6,140.1 L200.5,139.0 L206.4,137.9 L212.4,136.8 L218.3,135.6 L224.2,134.5 L230.2,133.3 L236.1,132.2 L242.1,131.0 L248.0,129.8 L253.9,128.7 L259.9,127.5 L265.8,126.3 L271.8,125.1 L277.7,123.9 L283.6,122.7 L289.6,121.5 L295.5,120.3 L301.4,120.1 L307.4,120.0 L313.3,119.8 L319.2,119.7 L325.2,119.5 L331.1,119.3 L337.1,118.2 L343.0,116.9 L348.9,115.6 L354.9,114.3 L360.8,112.9 L366.8,111.6 L372.7,110.2 L378.6,108.8 L384.6,107.4 L390.5,106.0 L396.4,104.6 L402.4,103.2 L408.3,101.8 L414.2,100.4 L420.2,99.0 L426.1,97.5 L432.1,96.1 L438.0,94.7 L443.9,93.2 L449.9,91.8 L455.8,90.3 L461.8,88.9 L467.7,87.4 L473.6,86.0 L479.6,84.5 L485.5,83.0 L491.4,81.6 L497.4,80.1 L503.3,78.6 L509.2,77.2 L515.2,75.7 L521.1,74.2 L527.1,72.7 L533.0,71.2 L538.9,69.7 L544.9,68.2 L550.8,66.8 L556.8,65.3 L562.7,63.8 L568.6,62.3 L574.6,60.8 L580.5,59.3 L586.4,57.8 L592.4,56.3 L598.3,54.8 L604.2,53.2 L610.2,51.7 L616.1,50.2 L622.1,48.7 L628.0,47.2 L628.0,172.0 Z" fill="#f5b942" opacity="0.16"/>
+        <polyline points="58.0,162.4 63.9,161.8 69.9,161.1 75.8,160.3 81.8,159.4 87.7,158.5 93.6,157.6 99.6,156.7 105.5,155.8 111.4,154.8 117.4,153.9 123.3,152.9 129.2,151.9 135.2,150.8 141.1,149.8 147.1,148.8 153.0,147.7 158.9,146.7 164.9,145.6 170.8,144.5 176.8,143.4 182.7,142.3 188.6,141.2 194.6,140.1 200.5,139.0 206.4,137.9 212.4,136.8 218.3,135.6 224.2,134.5 230.2,133.3 236.1,132.2 242.1,131.0 248.0,129.8 253.9,128.7 259.9,127.5 265.8,126.3 271.8,125.1 277.7,123.9 283.6,122.7 289.6,121.5 295.5,120.3 301.4,120.1 307.4,120.0 313.3,119.8 319.2,119.7 325.2,119.5 331.1,119.3 337.1,118.2 343.0,116.9 348.9,115.6 354.9,114.3 360.8,112.9 366.8,111.6 372.7,110.2 378.6,108.8 384.6,107.4 390.5,106.0 396.4,104.6 402.4,103.2 408.3,101.8 414.2,100.4 420.2,99.0 426.1,97.5 432.1,96.1 438.0,94.7 443.9,93.2 449.9,91.8 455.8,90.3 461.8,88.9 467.7,87.4 473.6,86.0 479.6,84.5 485.5,83.0 491.4,81.6 497.4,80.1 503.3,78.6 509.2,77.2 515.2,75.7 521.1,74.2 527.1,72.7 533.0,71.2 538.9,69.7 544.9,68.2 550.8,66.8 556.8,65.3 562.7,63.8 568.6,62.3 574.6,60.8 580.5,59.3 586.4,57.8 592.4,56.3 598.3,54.8 604.2,53.2 610.2,51.7 616.1,50.2 622.1,48.7 628.0,47.2" fill="none" stroke="#f5b942" stroke-width="2.5"/>
+        <g fill="#93a1b3" font-size="12" text-anchor="middle" font-family="sans-serif">
+          <text x="58" y="192">-24 h</text><text x="200.5" y="192">-18 h</text><text x="343" y="192">-12 h</text><text x="485.5" y="192">-6 h</text><text x="616" y="192">now</text>
+        </g>
+      </svg>
+      <div class="cap">Scale 30–50 GB; top dashed line = 50 GB cap. The flat stretch is the example pause of archive fetches. Crossed 45 GB at about 21:58 UTC+7.</div>
+    </div>
+
+    <div class="card chart">
+      <h3>Archive download rate and streams <span class="sub">now 7.8 MB/s · 4 streams</span></h3>
+      <svg viewBox="0 0 640 200" role="img" aria-label="download rate and stream count over the last 24 hours, example data">
+        <g stroke="#2a3545" stroke-width="1">
+          <line x1="58" y1="172" x2="628" y2="172"/><line x1="58" y1="132" x2="628" y2="132"/><line x1="58" y1="92" x2="628" y2="92"/><line x1="58" y1="52" x2="628" y2="52"/><line x1="58" y1="12" x2="628" y2="12"/>
+        </g>
+        <g fill="#93a1b3" font-size="12" text-anchor="end" font-family="sans-serif">
+          <text x="52" y="176">0</text><text x="52" y="136">2</text><text x="52" y="96">4</text><text x="52" y="56">6</text><text x="52" y="16">8</text>
+        </g>
+        <path d="M58.0,172.0 L58.0,45.5 L63.9,43.2 L69.9,52.2 L75.8,50.6 L81.8,48.6 L87.7,47.5 L93.6,43.3 L99.6,41.2 L105.5,44.7 L111.4,47.5 L117.4,41.9 L123.3,42.5 L129.2,40.0 L135.2,35.4 L141.1,39.2 L147.1,42.1 L153.0,41.6 L158.9,41.9 L164.9,50.9 L170.8,41.3 L176.8,44.1 L182.7,44.3 L188.6,46.6 L194.6,53.2 L200.5,54.4 L206.4,59.5 L212.4,53.9 L218.3,62.3 L224.2,63.2 L230.2,62.2 L236.1,63.5 L242.1,61.7 L248.0,65.6 L253.9,66.4 L259.9,64.4 L265.8,64.7 L271.8,60.9 L277.7,64.5 L283.6,52.8 L289.6,55.2 L295.5,166.4 L301.4,166.0 L307.4,164.5 L313.3,165.7 L319.2,166.9 L325.2,166.1 L331.1,164.5 L337.1,50.7 L343.0,51.3 L348.9,38.3 L354.9,42.8 L360.8,46.8 L366.8,41.1 L372.7,47.2 L378.6,40.5 L384.6,34.7 L390.5,36.3 L396.4,38.7 L402.4,44.7 L408.3,44.0 L414.2,47.4 L420.2,40.7 L426.1,44.8 L432.1,42.9 L438.0,49.9 L443.9,52.6 L449.9,46.4 L455.8,45.6 L461.8,48.6 L467.7,50.5 L473.6,51.5 L479.6,53.6 L485.5,61.2 L491.4,58.3 L497.4,61.0 L503.3,65.7 L509.2,66.0 L515.2,62.8 L521.1,63.0 L527.1,57.1 L533.0,53.3 L538.9,59.1 L544.9,52.0 L550.8,50.4 L556.8,49.7 L562.7,56.1 L568.6,56.6 L574.6,55.2 L580.5,54.2 L586.4,52.8 L592.4,46.1 L598.3,41.2 L604.2,40.8 L610.2,44.3 L616.1,41.2 L622.1,38.5 L628.0,47.2 L628.0,172.0 Z" fill="#3ecf8e" opacity="0.16"/>
+        <polyline points="58.0,45.5 63.9,43.2 69.9,52.2 75.8,50.6 81.8,48.6 87.7,47.5 93.6,43.3 99.6,41.2 105.5,44.7 111.4,47.5 117.4,41.9 123.3,42.5 129.2,40.0 135.2,35.4 141.1,39.2 147.1,42.1 153.0,41.6 158.9,41.9 164.9,50.9 170.8,41.3 176.8,44.1 182.7,44.3 188.6,46.6 194.6,53.2 200.5,54.4 206.4,59.5 212.4,53.9 218.3,62.3 224.2,63.2 230.2,62.2 236.1,63.5 242.1,61.7 248.0,65.6 253.9,66.4 259.9,64.4 265.8,64.7 271.8,60.9 277.7,64.5 283.6,52.8 289.6,55.2 295.5,166.4 301.4,166.0 307.4,164.5 313.3,165.7 319.2,166.9 325.2,166.1 331.1,164.5 337.1,50.7 343.0,51.3 348.9,38.3 354.9,42.8 360.8,46.8 366.8,41.1 372.7,47.2 378.6,40.5 384.6,34.7 390.5,36.3 396.4,38.7 402.4,44.7 408.3,44.0 414.2,47.4 420.2,40.7 426.1,44.8 432.1,42.9 438.0,49.9 443.9,52.6 449.9,46.4 455.8,45.6 461.8,48.6 467.7,50.5 473.6,51.5 479.6,53.6 485.5,61.2 491.4,58.3 497.4,61.0 503.3,65.7 509.2,66.0 515.2,62.8 521.1,63.0 527.1,57.1 533.0,53.3 538.9,59.1 544.9,52.0 550.8,50.4 556.8,49.7 562.7,56.1 568.6,56.6 574.6,55.2 580.5,54.2 586.4,52.8 592.4,46.1 598.3,41.2 604.2,40.8 610.2,44.3 616.1,41.2 622.1,38.5 628.0,47.2" fill="none" stroke="#3ecf8e" stroke-width="2"/>
+        <polyline points="58.0,92.0 63.9,92.0 63.9,92.0 69.9,92.0 69.9,92.0 75.8,92.0 75.8,92.0 81.8,92.0 81.8,92.0 87.7,92.0 87.7,92.0 93.6,92.0 93.6,92.0 99.6,92.0 99.6,92.0 105.5,92.0 105.5,92.0 111.4,92.0 111.4,92.0 117.4,92.0 117.4,92.0 123.3,92.0 123.3,92.0 129.2,92.0 129.2,92.0 135.2,92.0 135.2,92.0 141.1,92.0 141.1,92.0 147.1,92.0 147.1,92.0 153.0,92.0 153.0,92.0 158.9,92.0 158.9,92.0 164.9,92.0 164.9,92.0 170.8,92.0 170.8,92.0 176.8,92.0 176.8,92.0 182.7,92.0 182.7,92.0 188.6,92.0 188.6,92.0 194.6,92.0 194.6,92.0 200.5,92.0 200.5,92.0 206.4,92.0 206.4,92.0 212.4,92.0 212.4,92.0 218.3,92.0 218.3,92.0 224.2,92.0 224.2,92.0 230.2,92.0 230.2,92.0 236.1,92.0 236.1,92.0 242.1,92.0 242.1,92.0 248.0,92.0 248.0,92.0 253.9,92.0 253.9,92.0 259.9,92.0 259.9,92.0 265.8,92.0 265.8,92.0 271.8,92.0 271.8,92.0 277.7,92.0 277.7,92.0 283.6,92.0 283.6,92.0 289.6,92.0 289.6,92.0 295.5,92.0 295.5,172.0 301.4,172.0 301.4,172.0 307.4,172.0 307.4,172.0 313.3,172.0 313.3,172.0 319.2,172.0 319.2,172.0 325.2,172.0 325.2,172.0 331.1,172.0 331.1,172.0 337.1,172.0 337.1,92.0 343.0,92.0 343.0,92.0 348.9,92.0 348.9,92.0 354.9,92.0 354.9,92.0 360.8,92.0 360.8,92.0 366.8,92.0 366.8,92.0 372.7,92.0 372.7,92.0 378.6,92.0 378.6,92.0 384.6,92.0 384.6,92.0 390.5,92.0 390.5,92.0 396.4,92.0 396.4,92.0 402.4,92.0 402.4,92.0 408.3,92.0 408.3,92.0 414.2,92.0 414.2,52.0 420.2,52.0 420.2,52.0 426.1,52.0 426.1,52.0 432.1,52.0 432.1,52.0 438.0,52.0 438.0,52.0 443.9,52.0 443.9,52.0 449.9,52.0 449.9,52.0 455.8,52.0 455.8,52.0 461.8,52.0 461.8,52.0 467.7,52.0 467.7,52.0 473.6,52.0 473.6,52.0 479.6,52.0 479.6,52.0 485.5,52.0 485.5,52.0 491.4,52.0 491.4,52.0 497.4,52.0 497.4,52.0 503.3,52.0 503.3,52.0 509.2,52.0 509.2,52.0 515.2,52.0 515.2,52.0 521.1,52.0 521.1,52.0 527.1,52.0 527.1,52.0 533.0,52.0 533.0,92.0 538.9,92.0 538.9,92.0 544.9,92.0 544.9,92.0 550.8,92.0 550.8,92.0 556.8,92.0 556.8,92.0 562.7,92.0 562.7,92.0 568.6,92.0 568.6,92.0 574.6,92.0 574.6,92.0 580.5,92.0 580.5,92.0 586.4,92.0 586.4,92.0 592.4,92.0 592.4,92.0 598.3,92.0 598.3,92.0 604.2,92.0 604.2,92.0 610.2,92.0 610.2,92.0 616.1,92.0 616.1,92.0 622.1,92.0 622.1,92.0 628.0,92.0 628.0,92.0" fill="none" stroke="#b28dff" stroke-width="2"/>
+        <g fill="#93a1b3" font-size="12" text-anchor="middle" font-family="sans-serif">
+          <text x="58" y="192">-24 h</text><text x="200.5" y="192">-18 h</text><text x="343" y="192">-12 h</text><text x="485.5" y="192">-6 h</text><text x="616" y="192">now</text>
+        </g>
+      </svg>
+      <div class="legend" style="margin-top:6px"><span><i style="background:var(--ok)"></i>download rate (MB/s)</span><span><i style="background:var(--violet)"></i>streams</span></div>
+      <div class="cap">Shared scale 0–8 (MB/s and stream count). Streams dropped to 0 during the example pause, then were set to 6 for about 5 h and back to 4.</div>
+    </div>
+
+    <div class="card chart">
+      <h3>Archive 429 responses <span class="sub">17 in last 24 h</span></h3>
+      <svg viewBox="0 0 640 200" role="img" aria-label="archive 429 responses per hour over the last 24 hours, example data">
+        <g stroke="#2a3545" stroke-width="1">
+          <line x1="58" y1="172" x2="628" y2="172"/><line x1="58" y1="140" x2="628" y2="140"/><line x1="58" y1="108" x2="628" y2="108"/><line x1="58" y1="76" x2="628" y2="76"/><line x1="58" y1="44" x2="628" y2="44"/><line x1="58" y1="12" x2="628" y2="12"/>
+        </g>
+        <g fill="#93a1b3" font-size="12" text-anchor="end" font-family="sans-serif">
+          <text x="52" y="176">0</text><text x="52" y="144">1</text><text x="52" y="112">2</text><text x="52" y="80">3</text><text x="52" y="48">4</text><text x="52" y="16">5</text>
+        </g>
+        <g fill="#ff6b6b" opacity="0.85">
+        <rect x="86.3" y="140.0" width="14.7" height="32.0" rx="2"/>
+        <rect x="133.8" y="108.0" width="14.7" height="64.0" rx="2"/>
+        <rect x="205.0" y="140.0" width="14.7" height="32.0" rx="2"/>
+        <rect x="252.5" y="76.0" width="14.7" height="96.0" rx="2"/>
+        <rect x="276.3" y="140.0" width="14.7" height="32.0" rx="2"/>
+        <rect x="347.5" y="108.0" width="14.7" height="64.0" rx="2"/>
+        <rect x="395.0" y="140.0" width="14.7" height="32.0" rx="2"/>
+        <rect x="466.3" y="44.0" width="14.7" height="128.0" rx="2"/>
+        <rect x="490.0" y="140.0" width="14.7" height="32.0" rx="2"/>
+        <rect x="561.3" y="140.0" width="14.7" height="32.0" rx="2"/>
+        </g>
+        <g fill="#93a1b3" font-size="12" text-anchor="middle" font-family="sans-serif">
+          <text x="58" y="192">-24 h</text><text x="200.5" y="192">-18 h</text><text x="343" y="192">-12 h</text><text x="485.5" y="192">-6 h</text><text x="616" y="192">now</text>
+        </g>
+      </svg>
+      <div class="cap">429 responses per hour. History older than 24 h is not shown.</div>
+    </div>
+
+  </section>
+</main>
+<footer>EXAMPLE DATA - static design prototype, no logic. Controls are disabled and do nothing.</footer>
+</body>
+</html>
