@@ -6,9 +6,11 @@
 # sig_only > 0 is recorded for the Architect and does not fail. With no finished chunk in
 # SUIX_STORE (default $SUIX_WORK/chunk-store) it first runs live once (records L0) and backfill
 # until one chunk is finished. 05 reads the same store.
-# Smoke only: CHUNK_LO/CHUNK_HI pick another range; ALLOW_SHORT_CHUNK=1 accepts n != 10000.
+# Smoke only: CHUNK_LO/CHUNK_HI pick another range; ALLOW_SHORT_CHUNK=1 accepts n != 10000 and
+# then ends SMOKE.
 # Evidence: .engineering/work/sui-indexer-core/evidence/04-chunk-compare/ (EVIDENCE_ROOT overrides the root).
-# The last line printed is "PASS ..." or "FAIL ..."; the exit code matches (0 = PASS).
+# The last line printed is "PASS ..." (exit 0, the only evidence), "FAIL ..." (exit 1 or 2) or
+# "SMOKE ..." (exit 3: a smoke override was set).
 set -euo pipefail
 # shellcheck source-path=SCRIPTDIR
 # shellcheck source=lib.sh
@@ -61,7 +63,7 @@ main() {
   compared=$(field "$v" compared); equal=$(field "$v" equal); sig_only=$(field "$v" sig_only)
   mismatched=$(field "$v" mismatched); missing=$(field "$v" missing)
   if [ "$ALLOW_SHORT_CHUNK" = 1 ]; then
-    [ "$n" = 10000 ] || note "ALLOW_SHORT_CHUNK=1: $n checkpoints, not the 10,000 of spec.md:141 (smoke only)"
+    [ "$n" = 10000 ] || smoke "ALLOW_SHORT_CHUNK=1: $n checkpoints, not the 10,000 of spec.md:141"
   else
     check "chunk size" "$n" eq 10000
   fi

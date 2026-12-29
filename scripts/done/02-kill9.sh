@@ -1,13 +1,15 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2329,SC2119  # functions run via run_main; write_control's lines are optional
-# 02-kill9.sh: R5 (spec.md:139, plan.md:121). Test build (--features fault). With live and
-# backfill running: KILLS (3) times sleep a random KILL_MIN..KILL_MAX (20..120) s, kill -9 both and
-# restart; once more with fault_slow_write_ms = 3000, poll until a *.tmp-* file exists, kill -9,
-# record the temps left on disk, restart. Then suix coverage --audit --decode.
+# 02-kill9.sh: R5 (spec.md:139, plan.md:121). Release build. With live and backfill running:
+# KILLS (3) times sleep a random KILL_MIN..KILL_MAX (20..120) s, kill -9 both and restart; then
+# poll every 0.05 s until a *.tmp-* file exists, kill -9, record the temps left on disk, restart.
+# Then suix coverage --audit --decode.
 # Pass: gaps 0, duplicates 0, temps 0, decode/digest/link failures 0, the recorded temp is gone.
 # A rewritten blob may differ in signature bytes (O1); the digest checks cover it.
 # Evidence: .engineering/work/sui-indexer-core/evidence/02-kill9/ (EVIDENCE_ROOT overrides the root).
-# The last line printed is "PASS ..." or "FAIL ..."; the exit code matches (0 = PASS).
+# Smoke: KILLS < 3.
+# The last line printed is "PASS ..." (exit 0, the only evidence), "FAIL ..." (exit 1 or 2) or
+# "SMOKE ..." (exit 3: a smoke override was set).
 set -euo pipefail
 # shellcheck source-path=SCRIPTDIR
 # shellcheck source=lib.sh
@@ -16,7 +18,6 @@ set -euo pipefail
 KILLS=${KILLS:-3}
 KILL_MIN=${KILL_MIN:-20}
 KILL_MAX=${KILL_MAX:-120}
-SLOW_WRITE_MS=${SLOW_WRITE_MS:-3000}
 TEMP_TRIES=${TEMP_TRIES:-100}       # kill -9 attempts to land while a temp exists
 TEMP_WAIT_SECS=${TEMP_WAIT_SECS:-60} # per attempt: poll this long for a temp
 SETTLE_SECS=${SETTLE_SECS:-60}     # run after the last restart before the audit
@@ -40,13 +41,14 @@ kill_both() {
 
 main() {
   local i s bf_state try seen caught left t audit_rc=0 a
-  need_bin "$SUIX_FAULT"
+  need_bin "$SUIX"
   STORE=$WORK/store
   CFG=$WORK/suix.toml
   if [ -n "$FLOOR_TIME" ]; then make_config "$CFG" "$STORE" "floor_time=\"$FLOOR_TIME\""
   else make_config "$CFG" "$STORE"; fi
   write_control
-  echo "kills=$KILLS kill_secs=$KILL_MIN..$KILL_MAX slow_write_ms=$SLOW_WRITE_MS" >> "$EV/run-info.txt"
+  echo "kills=$KILLS kill_secs=$KILL_MIN..$KILL_MAX" >> "$EV/run-info.txt"
+  if ! is_int "$KILLS" || [ "$KILLS" -lt 3 ]; then smoke "KILLS=$KILLS < 3"; fi
   start_both
   sleep 10
   coverage_json before
@@ -63,9 +65,7 @@ main() {
     i=$((i + 1))
   done
 
-  log "temp phase: fault_slow_write_ms = $SLOW_WRITE_MS, then kill -9 while a *.tmp-* file exists"
-  write_control "fault_slow_write_ms = $SLOW_WRITE_MS"
-  sleep 12   # control.toml is re-read within 10 s
+  log "temp phase: kill -9 while a *.tmp-* file exists (poll every 0.05 s)"
   caught="" try=1
   while [ -z "$caught" ] && [ "$try" -le "$TEMP_TRIES" ]; do
     seen="" t=$(( $(epoch) + TEMP_WAIT_SECS ))
@@ -82,7 +82,6 @@ main() {
   done
   printf '%s\n' "$caught" > "$EV/recorded-temp.txt"
   check "a temp file was on disk when kill -9 hit (recorded-temp.txt)" "$([ -n "$caught" ] && echo yes || echo no)" eq yes
-  write_control   # slow writes off
   start_both
   log "restarted; running $SETTLE_SECS s"
   sleep "$SETTLE_SECS"

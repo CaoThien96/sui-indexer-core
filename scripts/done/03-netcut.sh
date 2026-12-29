@@ -8,9 +8,11 @@
 # halving to 1 on the 429s and recovering, live lag back <= 60 s.
 # Cut methods (NETCUT): wifi = networksetup -setairportpower <dev> off/on (macOS, sudo);
 # pf = pf anchor com.apple/suix-done blocking the two hosts (macOS, sudo; use on Ethernet);
-# dry = print the commands, cut nothing (the default on Linux; the result then is not R6 evidence).
+# dry = print the commands, cut nothing (the default on Linux; the run then ends SMOKE, not R6 evidence).
 # Evidence: .engineering/work/sui-indexer-core/evidence/03-netcut/ (EVIDENCE_ROOT overrides the root).
-# The last line printed is "PASS ..." or "FAIL ..."; the exit code matches (0 = PASS).
+# Smoke: NETCUT=dry or DRY_RUN=1 (also the Linux auto fallback).
+# The last line printed is "PASS ..." (exit 0, the only evidence), "FAIL ..." (exit 1 or 2) or
+# "SMOKE ..." (exit 3: a smoke override was set).
 set -euo pipefail
 # shellcheck source-path=SCRIPTDIR
 # shellcheck source=lib.sh
@@ -49,6 +51,7 @@ main() {
   local store live bf during t429 deadline minimum lagok audit_rc=0
   need_bin "$SUIX_FAULT"
   net_method 0
+  if [ "$NET_METHOD" = dry ]; then smoke "NET_METHOD=dry: the network is not cut, not R6 evidence"; fi
   net_prepare
   store=$WORK/store
   CFG=$WORK/suix.toml
@@ -76,9 +79,7 @@ main() {
   echo "cut_end=$(now7)" >> "$EV/netcut.txt"
   sleep 5
   echo "probe_after=$(probe)" >> "$EV/netcut.txt"
-  if [ "$NET_METHOD" = dry ]; then
-    note "DRY RUN: the network was not cut; this run is not R6 evidence"
-  else
+  if [ "$NET_METHOD" != dry ]; then
     check "the network was cut (probe during the cut)" "$during" eq unreachable
   fi
   check_ok "live alive after the cut (no manual step)" alive "$live"

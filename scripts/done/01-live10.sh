@@ -3,7 +3,9 @@
 # 01-live10.sh: R1 (spec.md:138, plan.md:120). Fresh store, suix live for LIVE_SECS
 # (default 600), then suix coverage --json. Pass: exactly 1 range, lag_s <= 60.
 # Evidence: .engineering/work/sui-indexer-core/evidence/01-live10/ (EVIDENCE_ROOT overrides the root).
-# The last line printed is "PASS ..." or "FAIL ..."; the exit code matches (0 = PASS).
+# Smoke: LIVE_SECS < 600.
+# The last line printed is "PASS ..." (exit 0, the only evidence), "FAIL ..." (exit 1 or 2) or
+# "SMOKE ..." (exit 3: a smoke override was set).
 set -euo pipefail
 # shellcheck source-path=SCRIPTDIR
 # shellcheck source=lib.sh
@@ -19,6 +21,7 @@ main() {
   make_config "$CFG" "$store"
   write_control
   echo "live_secs=$LIVE_SECS" >> "$EV/run-info.txt"
+  if ! is_int "$LIVE_SECS" || [ "$LIVE_SECS" -lt 600 ]; then smoke "LIVE_SECS=$LIVE_SECS < 600"; fi
   coverage_json before   # fresh store: no store yet, exit 1 expected
   start_bg "$EV/live.log" "$BIN" live --config "$CFG"
   live=$BG_PID
