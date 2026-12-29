@@ -18,6 +18,8 @@ use sui_types::full_checkpoint_content::Checkpoint;
 use sui_types::message_envelope::Message as _;
 
 use crate::config::Config;
+use crate::objects;
+use crate::objects::ObjectReport;
 use crate::store::BLOB_SUFFIX;
 use crate::store::FsStore;
 
@@ -85,6 +87,9 @@ fn number(name: &str, suffix: &str) -> Option<u64> {
 pub struct Checked {
     pub digest: CheckpointDigest,
     pub previous_digest: Option<CheckpointDigest>,
+    /// Object checks (plan.md Unit 2b); the checkpoint passes only if `objects.failures` is
+    /// empty.
+    pub objects: ObjectReport,
 }
 
 /// Decodes one stored blob for checkpoint `seq` and checks its digests. The error is the reason,
@@ -142,6 +147,7 @@ pub fn check_bytes(raw: &[u8], seq: u64) -> Result<Checked, String> {
     Ok(Checked {
         digest: summary.digest(),
         previous_digest: summary.previous_digest,
+        objects: objects::check(&proto, &cp),
     })
 }
 
@@ -162,6 +168,12 @@ pub struct ReadReport {
     pub temps: Vec<String>,
     /// Numbers stored in both forms (`n.binpb` and `n.binpb.zst`).
     pub duplicates: Vec<u64>,
+    /// Stored objects whose digest was compared with the one the effects declare.
+    pub objects_checked: u64,
+    /// Stored objects with no declared digest (unchanged loaded runtime objects).
+    pub objects_unchecked: u64,
+    /// Object failures (also listed in `failures`).
+    pub objects_failed: u64,
 }
 
 impl ReadReport {
@@ -178,6 +190,18 @@ impl ReadReport {
             self.checked, self.digest_ok, self.link_ok
         )
     }
+
+    pub fn objects_line(&self) -> String {
+        objects_line(
+            self.objects_checked,
+            self.objects_unchecked,
+            self.objects_failed,
+        )
+    }
+}
+
+pub(crate) fn objects_line(checked: u64, unchecked: u64, failed: u64) -> String {
+    format!("objects_checked={checked} objects_unchecked={unchecked} objects_failed={failed}")
 }
 
 /// Previous-digest link of checkpoint `n` (which passed its own checks, `c`) to `prev`, the last
@@ -230,7 +254,18 @@ pub fn read_range(root: &Path, lo: u64, hi: u64) -> anyhow::Result<ReadReport> {
         };
         report.checked += 1;
         match check_file(&path, compressed, n) {
+            Ok(c) if !c.objects.failures.is_empty() => {
+                report.objects_checked += c.objects.checked;
+                report.objects_unchecked += c.objects.unchecked;
+                report.objects_failed += c.objects.failures.len() as u64;
+                report
+                    .failures
+                    .extend(c.objects.failures.into_iter().map(|r| (n, r)));
+                prev = None;
+            }
             Ok(c) => {
+                report.objects_checked += c.objects.checked;
+                report.objects_unchecked += c.objects.unchecked;
                 report.digest_ok += 1;
                 match link_check(prev, n, &c) {
                     Some(None) => report.link_ok += 1,
@@ -270,6 +305,7 @@ pub async fn run(config: Option<&Path>, lo: u64, hi: u64) -> anyhow::Result<Exit
         eprintln!("temp {t} (not read)");
     }
     println!("{}", report.line());
+    println!("{}", report.objects_line());
     Ok(if report.ok() {
         ExitCode::SUCCESS
     } else {

@@ -16,6 +16,7 @@ pub mod control;
 #[cfg(feature = "fault")]
 pub mod fault;
 pub mod floor;
+pub mod objects;
 pub mod read;
 pub mod throttle;
 pub mod verify;
