@@ -5,7 +5,7 @@ path: /workspace/projects/sui-token-analytics
 stacks: unknown
 surface: library
 risk_tier: medium
-phase: greenfield          # the human sets "active" once the walking skeleton PR is merged
+phase: active          # the human sets "active" once the walking skeleton PR is merged
 subprojects: ""
 infra: ""
 commands:            # one command each, exit non-zero on failure. Empty = skipped.
