@@ -13,6 +13,8 @@ use std::future::Future;
 use std::pin::pin;
 use std::sync::Arc;
 use std::sync::Mutex;
+use std::sync::atomic::AtomicU64;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -61,12 +63,23 @@ impl State {
     }
 }
 
+/// Fetch outcomes counted in [`Throttle::run`] since the throttle was made (monotonic).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct FetchCounters {
+    pub fetch_ok_total: u64,
+    pub fetch_429_total: u64,
+    pub fetch_err_total: u64,
+}
+
 /// The shared stream budget. One per process; every wrapped client on it shares the budget.
 #[derive(Debug)]
 pub struct Throttle {
     state: Mutex<State>,
     changed: Notify,
     pause: Duration,
+    fetch_ok: AtomicU64,
+    fetch_429: AtomicU64,
+    fetch_err: AtomicU64,
 }
 
 /// One running fetch; dropping it frees the stream.
@@ -103,6 +116,9 @@ impl Throttle {
             }),
             changed: Notify::new(),
             pause,
+            fetch_ok: AtomicU64::new(0),
+            fetch_429: AtomicU64::new(0),
+            fetch_err: AtomicU64::new(0),
         })
     }
 
@@ -119,6 +135,30 @@ impl Throttle {
     /// Time left in a 429 pause, if one is running.
     pub fn pause_remaining(&self) -> Option<Duration> {
         self.state.lock().unwrap().pause_left(Instant::now())
+    }
+
+    /// Fetch outcomes so far.
+    pub fn counters(&self) -> FetchCounters {
+        FetchCounters {
+            fetch_ok_total: self.fetch_ok.load(Ordering::Relaxed),
+            fetch_429_total: self.fetch_429.load(Ordering::Relaxed),
+            fetch_err_total: self.fetch_err.load(Ordering::Relaxed),
+        }
+    }
+
+    /// min(control max_streams, cap).
+    pub fn ceiling(&self) -> usize {
+        self.state.lock().unwrap().ceiling
+    }
+
+    /// control.toml's `paused` as applied.
+    pub fn paused(&self) -> bool {
+        self.state.lock().unwrap().paused
+    }
+
+    /// The control values last applied (max_streams, paused); None before the first.
+    pub fn last_control(&self) -> Option<(Option<usize>, bool)> {
+        self.state.lock().unwrap().last_control
     }
 
     /// Apply control.toml's `max_streams` (None = cap) and `paused`. Only a changed value acts.
@@ -239,14 +279,23 @@ impl Throttle {
         })
     }
 
-    /// Run one fetch under a permit and feed its outcome to AIMD.
+    /// Run one fetch under a permit, count its outcome and feed it to AIMD.
     pub async fn run<F: Future<Output = CheckpointResult>>(&self, f: F) -> CheckpointResult {
         let _permit = self.acquire().await;
         let r = f.await;
         match &r {
-            Ok(_) => self.on_clean(),
-            Err(e) if is_429(e) => self.on_429(),
-            Err(CheckpointError::Fetch(_)) => self.on_fetch_error(),
+            Ok(_) => {
+                self.fetch_ok.fetch_add(1, Ordering::Relaxed);
+                self.on_clean();
+            }
+            Err(e) if is_429(e) => {
+                self.fetch_429.fetch_add(1, Ordering::Relaxed);
+                self.on_429();
+            }
+            Err(CheckpointError::Fetch(_)) => {
+                self.fetch_err.fetch_add(1, Ordering::Relaxed);
+                self.on_fetch_error();
+            }
             Err(_) => {}
         }
         r

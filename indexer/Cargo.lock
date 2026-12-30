@@ -5606,6 +5606,7 @@ dependencies = [
  "prost",
  "serde",
  "serde_json",
+ "sui-http",
  "sui-indexer-alt-framework",
  "sui-indexer-alt-object-store",
  "sui-rpc",

@@ -5,7 +5,9 @@ pub mod blob;
 pub mod cap;
 pub mod config;
 pub mod coverage;
+pub mod dash;
 pub mod live;
+pub mod status;
 pub mod store;
 
 // Seams for the parallel units 2, 3 and 4 (plan.md Unit 1c): stubs, one module per later owner.

@@ -27,6 +27,8 @@ prost = "0.14"
 prometheus = "0.14"
 serde = { version = "1.0.144", features = ["derive"] }
 serde_json = "1.0.95"
+# Callback middleware for the archive byte counter (monitoring-dashboard spec D6); in Cargo.lock already.
+sui-http = "0.3.1"
 tokio = { version = "=1.54.1", features = ["full"] }
 toml = "0.7.4"
 tracing = "0.1.37"

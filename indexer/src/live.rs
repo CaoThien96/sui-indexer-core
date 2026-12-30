@@ -43,6 +43,9 @@ use crate::cap::Stop;
 use crate::config::Config;
 use crate::control;
 use crate::control::Control;
+use crate::status;
+use crate::status::Role;
+use crate::status::Status;
 use crate::store::FsStore;
 use crate::store::State;
 use crate::throttle::Throttle;
@@ -118,6 +121,10 @@ pub enum LiveEnd {
 
 pub async fn run(cfg: &Config) -> anyhow::Result<()> {
     let store = FsStore::open(&cfg.store_dir)?;
+    // Outside the Service below: a failing status write never stops live (main writes the exit
+    // record on an error return).
+    let status = status::install(Status::new(&cfg.store_dir, Role::Live));
+    let _writer = status.spawn(status::WRITE_EVERY);
     let state = match store.read_state()? {
         Some(s) => s,
         None => {
@@ -131,7 +138,8 @@ pub async fn run(cfg: &Config) -> anyhow::Result<()> {
 
     let ingestion_config = ingestion_config(cfg);
     let registry = prometheus::Registry::new();
-    let (archive, _throttle) = archive_client(cfg, IngestionMetrics::new(None, &registry))?;
+    let (archive, throttle) = archive_client(cfg, IngestionMetrics::new(None, &registry))?;
+    status.set_archive(throttle);
     let streaming: ArcStreamingClient = Arc::new(GrpcStreamingClient::new(
         cfg.fullnode_url.parse().context("fullnode_url")?,
         ingestion_config.streaming_connection_timeout(),
@@ -147,8 +155,14 @@ pub async fn run(cfg: &Config) -> anyhow::Result<()> {
     )
     .await?
     {
-        LiveEnd::Disk(stop) => info!(%stop, "live stopped: disk"),
-        LiveEnd::Stopped => info!("live stopped"),
+        LiveEnd::Disk(stop) => {
+            info!(%stop, "live stopped: disk");
+            status.finish(&format!("disk: {stop}"));
+        }
+        LiveEnd::Stopped => {
+            info!("live stopped");
+            status.finish("stopped");
+        }
     }
     Ok(())
 }
@@ -165,6 +179,10 @@ pub async fn run_with(
     disk: DiskCheck,
 ) -> anyhow::Result<LiveEnd> {
     let bytes = Arc::new(AtomicU64::new(live_bytes_at_start(&store, l0)?));
+    // The process status (installed by [`run`]) reports live's byte counter.
+    if let Some(status) = status::current() {
+        status.set_live_bytes(bytes.clone());
+    }
     let at_start = cap::tracked(&store, l0, bytes.load(Ordering::Relaxed))?;
     info!(
         chunks = at_start.chunks,
