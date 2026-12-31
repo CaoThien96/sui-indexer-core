@@ -65,9 +65,9 @@ use crate::dash::snapshot::SamplerConfig;
 /// Default --listen.
 pub const DEFAULT_LISTEN: &str = "127.0.0.1:8790";
 /// The header that carries the per-start token on POST.
-pub const TOKEN_HEADER: &str = "x-suix-dash-token";
+const TOKEN_HEADER: &str = "x-suix-dash-token";
 /// History prune interval (spec History: "every minute: same prune").
-pub const PRUNE_EVERY_MS: u64 = 60_000;
+const PRUNE_EVERY_MS: u64 = 60_000;
 /// "tick p99" log interval.
 const TICK_LOG_EVERY: Duration = Duration::from_secs(60);
 /// At most one "tick failed" WARN per this long.
@@ -115,11 +115,11 @@ pub struct DashConfig {
 }
 
 /// HTTP status of a control write error (spec "HTTP surface").
-pub fn status_for(e: &WriteError) -> u16 {
+pub fn status_for(e: &WriteError) -> StatusCode {
     match e {
-        WriteError::OutOfRange => 400,
-        WriteError::Invalid | WriteError::Conflict => 409,
-        WriteError::Write(_) => 500,
+        WriteError::OutOfRange => StatusCode::BAD_REQUEST,
+        WriteError::Invalid | WriteError::Conflict => StatusCode::CONFLICT,
+        WriteError::Write(_) => StatusCode::INTERNAL_SERVER_ERROR,
     }
 }
 
@@ -154,7 +154,7 @@ struct AppState {
     page: String,
     control_path: PathBuf,
     max_streams_cap: usize,
-    writer: Arc<ControlWriter>,
+    writer: ControlWriter,
     clock: Arc<dyn Clock>,
     fullnode_url: String,
     tip_every_ms: u64,
@@ -285,7 +285,7 @@ impl Dash {
             page,
             control_path: cfg.sampler.control_path.clone(),
             max_streams_cap: cfg.max_streams_cap,
-            writer: Arc::new(ControlWriter::new()),
+            writer: ControlWriter::new(),
             fullnode_url: cfg.fullnode_url.clone(),
             tip_every_ms: u64::try_from(cfg.tip_every.as_millis())
                 .unwrap_or(u64::MAX)
@@ -427,7 +427,7 @@ async fn history(State(st): State<Arc<AppState>>) -> Response {
     let buckets: Vec<_> = lock(&st.history)
         .buckets(now)
         .into_iter()
-        .filter(|b| b.start_ms >= cutoff)
+        .filter(|b| b.start_ms > cutoff)
         .collect();
     Json(json!({
         "now_ms": now,
@@ -461,23 +461,21 @@ fn parse_change(body: &[u8]) -> Result<Change, String> {
     Err("body must have exactly one of paused or max_streams".into())
 }
 
-fn error(code: u16, message: String) -> Response {
-    let code = StatusCode::from_u16(code).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+fn error(code: StatusCode, message: String) -> Response {
     (code, Json(json!({"error": message}))).into_response()
 }
 
 async fn control(State(st): State<Arc<AppState>>, headers: HeaderMap, body: Bytes) -> Response {
     if !st.post_allowed(&headers) {
         return error(
-            403,
+            StatusCode::FORBIDDEN,
             "control requests must come from the dashboard page (token, Origin, JSON)".into(),
         );
     }
     let change = match parse_change(&body) {
         Ok(c) => c,
-        Err(m) => return error(400, m),
+        Err(m) => return error(StatusCode::BAD_REQUEST, m),
     };
-    let cap = st.max_streams_cap;
     let st2 = st.clone();
     let result = tokio::task::spawn_blocking(move || {
         st2.writer
@@ -488,8 +486,11 @@ async fn control(State(st): State<Arc<AppState>>, headers: HeaderMap, body: Byte
         Ok(Ok(c)) => {
             Json(json!({"paused": c.paused, "max_streams": c.max_streams})).into_response()
         }
-        Ok(Err(e)) => error(status_for(&e), write_error_message(&e, cap)),
-        Err(e) => error(500, format!("control write task failed: {e}")),
+        Ok(Err(e)) => error(status_for(&e), write_error_message(&e, st.max_streams_cap)),
+        Err(e) => error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("control write task failed: {e}"),
+        ),
     }
 }
 

@@ -787,6 +787,45 @@ async fn f_history_returns_at_most_1440_buckets_none_older_than_24_h() {
     dash.shutdown().await;
 }
 
+// ---------- (f2) ----------
+
+#[tokio::test]
+async fn f2_history_on_a_minute_boundary_has_exactly_1440_buckets() {
+    let wall = wall_ms();
+    // now is an exact multiple of 60,000 ms, so the cutoff now - 24 h is a bucket start.
+    let now = (wall / 60_000) * 60_000;
+    let f = fixture(now);
+    {
+        let mut h = History::open(&f.history, now).unwrap();
+        // One record per minute from now - 24 h through now, inclusive.
+        let mut t = now - 24 * HOUR_MS;
+        while t <= now {
+            h.append_record(&HistoryRecord {
+                sampled_at_ms: t,
+                lag_s: Some(1.0),
+                store_bytes: 5,
+                free_bytes: 6,
+                download_bps: Some(7.0),
+                streams: Some(4.0),
+                delta_429: 1,
+            })
+            .unwrap();
+            t += 60_000;
+        }
+    }
+    let dash = start(&f, ManualClock::new(now)).await;
+    let r = get(&dash, "/api/history").await;
+    assert_eq!(r.status, 200);
+    let v = r.json();
+    let buckets = v["buckets"].as_array().unwrap();
+    assert_eq!(buckets.len(), 1_440, "{} buckets", buckets.len());
+    let cutoff = now - 24 * HOUR_MS;
+    for b in buckets {
+        assert!(b["start_ms"].as_u64().unwrap() > cutoff);
+    }
+    dash.shutdown().await;
+}
+
 // ---------- (g) ----------
 
 #[tokio::test]
