@@ -22,3 +22,16 @@ ts	node	from	to	status	round	sha	artifact	note
 2026-12-31T10:36:12+0700	BRIEF	eng-lead	eng-release-ops	sent	-	33bff2898eb1	/workspace/projects/sui-indexer-core/.engineering/work/monitoring-dashboard/briefs/07-PR.md	PR
 2026-12-31T10:49:50+0700	PR	eng-release-ops	eng-lead	ISSUES	-	33bff2898eb1093ea538cfc239f2a535b083c2fd		PR #20 opened; eng-checks run 52895236407 failed only on rounds: run log not committed at HEAD; code checks PASS. Fix: docs-only commit of this run.log
 2026-12-31T11:01:45+0700	ROUND			check	proto:1	3a82f48bed17	ref=L6	
+2026-12-31T11:13:00+0700	PR	eng-release-ops	eng-lead	PASS	-	ef53b479f620fe99e0a8978559c06553102f1455		PR #20 green, eng-checks run 52898242330; head differs from verified 33bff28 only by run.log
+2026-12-31T11:14:22+0700	PR	human		MERGED	-	ef53b479f620fe99e0a8978559c06553102f1455		Thien merged PR #20
+2026-12-31T11:14:37+0700	BRIEF	eng-lead	eng-builder	sent	snapshot:0	244137d40f7f	/workspace/projects/sui-indexer-core/.engineering/work/monitoring-dashboard/briefs/08-BUILD.md	BUILD
+2026-12-31T11:25:53+0700	BUILD	eng-builder		ISSUES	task:0	b57c44fb0ad43a1b39f0e88fdbb97a4020291a8c		unit snapshot: all checks PASS, scope PASS; plan deviation (watermark cache keyed on name+bytes, not mtime+size) needs Architect ruling
+2026-12-31T11:25:58+0700	BRIEF	eng-lead	eng-architect	sent	-	52b1496549bf	.engineering/work/monitoring-dashboard/briefs/09-SIMPLIFY.md	SIMPLIFY
+2026-12-31T11:30:25+0700	SIMPLIFY	eng-architect		ISSUES	-	2d50c7e177308bde959cedeed72d4afa75a09def		rulings: watermark name+bytes accepted, 429 window by server accepted, history 429 counter accepted; 5 simplify items; scope FAIL only on file name simplify-snapshot.md (lead's brief error) -> rename to simplify.md
+2026-12-31T11:30:45+0700	SIMPLIFY	eng-architect		PASS	-	5e101d53041c25431f18585cbcd450dd44c3902d	.engineering/work/monitoring-dashboard/simplify.md	renamed to simplify.md; scope PASS
+2026-12-31T11:30:45+0700	BRIEF	eng-lead	eng-builder	sent	task:0	52b1496549bf	.engineering/work/monitoring-dashboard/briefs/10-BUILD.md	BUILD
+2026-12-31T11:35:53+0700	BUILD	eng-builder		PASS	task:0	021d6e91864d87f732fef33b691da506e487dbaa		simplify 1-5 applied; builder check.sh scope FAIL only from lead's wrong ENG_SCOPE_BASE (not a builder step, not counted); lead rerun with base 5e101d5 RESULT PASS
+2026-12-31T11:35:53+0700	BRIEF	eng-lead	eng-verifier	sent	task:0	52b1496549bf	.engineering/work/monitoring-dashboard/briefs/11-VERIFY.md	VERIFY
+2026-12-31T11:53:28+0700	VERIFY	eng-verifier		PASS	task:0	021d6e91864d87f732fef33b691da506e487dbaa	.engineering/work/monitoring-dashboard/verify-report-snapshot.md	unit snapshot: 0 important, 3 nits
+2026-12-31T11:53:32+0700	BRIEF	eng-lead	eng-release-ops	sent	-	52b1496549bf	.engineering/work/monitoring-dashboard/briefs/12-PR.md	PR
+2026-12-31T11:54:47+0700	MERGE			human	-	52b1496549bf		PR #20 (merge commit 244137d40f7f5fe7c7e185c0e89bf61a4813b019)
