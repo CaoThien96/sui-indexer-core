@@ -8,7 +8,9 @@
 #  SCRATCH=1  a fresh store under SUIX_WORK, caps SCRATCH_STORE_MAX_BYTES / SCRATCH_BACKFILL_MAX_BYTES.
 #  SCRATCH=0  (default) the store of SUIX_CONFIG (default config/suix.toml). Stop your own suix live
 #             and suix backfill first: this script starts both, restarts live for R6, stops both at
-#             the end (SIGTERM, watermarks committed). Restart them yourself afterwards.
+#             the end (SIGTERM, watermarks committed). Restart them yourself afterwards. Refuses (exit 2,
+#             nothing started) while any suix live/backfill runs (pgrep) or the watermarks move in 10 s.
+#             control.toml is saved at the start and restored on exit (skipped with a note if edited).
 #  DASH_LISTEN (default 127.0.0.1:8790). Anything already listening on its port -> FAIL naming the
 #             port and DASH_LISTEN, exit 1, nothing started; another port is never picked.
 # Order: R10, R1, R2, R3, R4, R5, (dashboard open DASH_OPEN_SECS) R9, R7, R6, R8.
@@ -24,6 +26,9 @@
 #      the round FAILs). A <= C <= B for live_hi, stored_checkpoints, store_bytes, tip; range count of
 #      C = A's or B's, each upper end A <= C <= B and lower end B <= C <= A (when A, B, C have the
 #      same count); lag_cp = tip - live_hi in A and B; |lag_s(C) - lag_s(nearest of A, B)| <= 2.
+#      Missing: in A, B and C exactly the gaps of its own ranges above floor; C.floor = A's or B's.
+#      FAIL when more than 2 rounds had a range-count change and so no boundary check (count_changed
+#      on the last line).
 #      r2-rounds.tsv: C_start, C_end, B.sampled_at_ms, B.tip_at_ms and the values of every round.
 #  R3  storage.free_bytes vs df -Pk <store> Avail x 1024 within 1 %, R3_ROUNDS (5) rounds.
 #  R4  POST paused=true with the token: diff of control.toml is the paused line only; both logs
@@ -80,6 +85,7 @@ BASE=http://$DASH_LISTEN
 STORE="" CTRL="" HIST="" LIVE_LOG="" BF_LOG="" LIVE_PID="" BF_PID="" DASH_PID="" DASH_LOG=""
 TOKEN="" DASH_T0=0 CPU_PID="" SSE_PID="" D1_LOG=""
 R_ID="" R_OK=1 R_BAD=""
+CTRL_SAVED="" CTRL_DONE=0
 
 hcurl() { curl --noproxy '*' "$@"; }
 yes_if() { if "$@"; then echo yes; else echo no; fi; }
@@ -160,6 +166,7 @@ lag_cleared() { alert_is lag false && [ "$(sval "d['live']['lag_s'] is not None 
 post_control() { # post_control <tag> <json>: POST as the page does; prints the code, body in post-<tag>.json
   hcurl -sS -m 10 -o "$EV/post-$1.json" -w '%{http_code}' -X POST -H 'Content-Type: application/json' \
     -H "x-suix-dash-token: $TOKEN" -H "Origin: $BASE" --data "$2" "$BASE/api/control" 2>/dev/null || true
+  ctrl_mark
 }
 
 dash_start() { # dash_start <tag> [suix dash flags...]: waits for a sample, reads the page token
@@ -194,6 +201,7 @@ diff_only_key() {
 set_key_by_hand() { # set_key_by_hand <key> <int>: rewrites the key's line in place, as an editor save does
   sed -E "s/^([[:space:]]*$1[[:space:]]*=[[:space:]]*)[0-9]+/\1$2/" "$CTRL" > "$WORK/control.hand"
   cat "$WORK/control.hand" > "$CTRL"
+  ctrl_mark
   { echo "--- $(now7) by hand: $1 = $2"; cat "$CTRL"; } >> "$EV/control-history.txt"
 }
 
@@ -235,6 +243,66 @@ with open(path, "a") as f:
     f.write(json.dumps(put(json.loads(lines[-1]))) + "\n")
 print(path)
 PY
+}
+
+# ---- guards for SCRATCH=0 (F1) and control.toml restore (F2) ----
+
+# suix_running: "pid args" per running suix live/backfill other than this script (found by name, never killed).
+suix_running() {
+  local self=${BASHPID:-$} p
+  pgrep -fl 'suix( .*)? (live|backfill)( |$)' 2>/dev/null | while read -r p _; do
+    if [ "$p" = "$" ] || [ "$p" = "$self" ]; then continue; fi
+    printf '%s %s\n' "$p" "$(ps -o args= -p "$p" 2>/dev/null || true)"
+  done || true
+}
+
+wm_mtimes() { # "<file> <mtime ns>" for the live and backfill watermark files of $STORE
+  python3 - "$STORE/_metadata/watermarks" <<'PY' || true
+import glob, os, sys
+d = sys.argv[1]
+for f in sorted([os.path.join(d, "checkpoint_blob.json")] + glob.glob(os.path.join(d, "checkpoint_blob@bf-*.json"))):
+    try:
+        print(f, os.stat(f).st_mtime_ns)
+    except OSError:
+        pass
+PY
+}
+
+ctrl_sha() { if [ -e "$CTRL" ]; then sha256_of "$CTRL"; else echo missing; fi; }
+ctrl_mark() { [ -z "$CTRL_SAVED" ] || ctrl_sha > "$WORK/control.last"; } # after every write by this script or its POSTs
+
+ctrl_save() { # control.toml bytes at the start -> $WORK/control.orig (or "missing")
+  if [ -e "$CTRL" ]; then cat "$CTRL" > "$WORK/control.orig"; CTRL_SAVED=present; else CTRL_SAVED=missing; fi
+  ctrl_mark
+  log "control.toml saved at start ($CTRL_SAVED): $CTRL"
+}
+
+# restore_control: puts the start bytes back with cat (keeps a symlink and the permissions), or removes
+# the file when it was missing at the start; skips with a note when it changed outside this script.
+restore_control() {
+  local msg
+  [ -n "$CTRL_SAVED" ] && [ "$CTRL_DONE" = 0 ] || return 0
+  CTRL_DONE=1
+  if [ "$(ctrl_sha)" != "$(cat "$WORK/control.last" 2>/dev/null)" ]; then
+    msg=""
+  elif [ "$CTRL_SAVED" = present ]; then
+    cat "$WORK/control.orig" > "$CTRL"
+    msg="control.toml restored"
+  elif [ ! -e "$CTRL" ] && [ ! -L "$CTRL" ]; then
+    msg="control.toml restored (missing at start and now)"
+  elif [ -L "$CTRL" ]; then
+    msg=""
+  else
+    rm -f "$CTRL"
+    msg="control.toml restored (missing at start: removed)"
+  fi
+  if [ -n "$msg" ]; then
+    echo "$msg: $CTRL" >> "$EV/subchecks.txt"
+    log "$msg: $CTRL"
+  else
+    echo "control.toml NOT restored: $CTRL changed outside this script during the run (start bytes in $WORK/control.orig)" >> "$EV/subchecks.txt"
+    note "control.toml not restored: $CTRL changed outside this script (start bytes in $WORK/control.orig)"
+  fi
 }
 
 # ---- requirements ----
@@ -366,19 +434,39 @@ def status():
 def dash(x):
     return {"live_hi": x["live"]["live_hi"], "stored_checkpoints": x["coverage"]["stored_checkpoints"],
             "store_bytes": x["storage"]["store_bytes"], "tip": x["live"]["tip"],
-            "ranges": x["coverage"]["ranges"], "lag_s": x["live"]["lag_s"], "lag_cp": x["live"]["lag_cp"],
+            "ranges": x["coverage"]["ranges"], "missing": x["coverage"]["missing"],
+            "floor": x["coverage"]["floor"], "lag_s": x["live"]["lag_s"], "lag_cp": x["live"]["lag_cp"],
             "at": x["sampled_at_ms"], "tip_at": x["live"]["tip_at_ms"]}
 def cov(x):
     return {"live_hi": x["live_hi"], "stored_checkpoints": x["stored_checkpoints"], "store_bytes": x["store_bytes"],
-            "tip": x["fullnode_height"], "ranges": x["ranges"], "lag_s": x["lag_s"]}
+            "tip": x["fullnode_height"], "ranges": x["ranges"], "missing": x["missing"],
+            "floor": x["floor"], "lag_s": x["lag_s"]}
+def gaps(ranges, floor):  # coverage::missing_ranges(stored, floor or lowest stored, top hi); [] with no ranges
+    if not ranges:
+        return []
+    lo, hi = (floor if floor is not None else ranges[0][0]), ranges[-1][1]
+    out, nxt = [], lo
+    for a, b in ranges:
+        if b < nxt:
+            continue
+        if a > hi:
+            break
+        if a > nxt:
+            out.append([nxt, a - 1])
+        nxt = b + 1
+        if nxt > hi:
+            return out
+    if nxt <= hi:
+        out.append([nxt, hi])
+    return out
 cols = ["round", "C_start_ms", "C_end_ms", "C_ms", "B_sampled_at_ms", "B_tip_at_ms", "B_wait_ms",
         "A_live_hi", "C_live_hi", "B_live_hi", "A_tip", "C_tip", "B_tip", "A_lag_s", "C_lag_s", "B_lag_s",
-        "ranges_A_C_B", "result", "detail"]
+        "ranges_A_C_B", "missing_A_C_B", "missing_is_gaps_A_C_B", "floor_A_C_B", "count_changed", "result", "detail"]
 out = open(ev + "/r2-rounds.tsv", "w")
 out.write("\t".join(cols) + "\n")
-passed = 0
+passed = changed = 0
 for k in range(1, rounds + 1):
-    fails, notes = [], []
+    fails, notes, skipped = [], [], False
     A = B = C = None
     try:
         A = dash(status())
@@ -404,7 +492,18 @@ for k in range(1, rounds + 1):
         time.sleep(0.2)
     if B is None:
         fails.append("no B with sampled_at >= C_end + 2 s and tip_at > C_end within 10 s")
+    ident = []
+    for name, X in (("A", A), ("C", C), ("B", B)):
+        if X is None:
+            ident.append("-")
+        elif X["missing"] == gaps(X["ranges"], X["floor"]):
+            ident.append("yes")
+        else:
+            ident.append("no")
+            fails.append("missing %s != gaps(ranges, floor): missing=%s gaps=%s" % (name, X["missing"], gaps(X["ranges"], X["floor"])))
     if A and B and C:
+        if C["floor"] not in (A["floor"], B["floor"]):
+            fails.append("floor A=%s C=%s B=%s" % (A["floor"], C["floor"], B["floor"]))
         for f in ("live_hi", "stored_checkpoints", "store_bytes", "tip"):
             a, c, b = A[f], C[f], B[f]
             if a is None or c is None or b is None or not a <= c <= b:
@@ -419,6 +518,7 @@ for k in range(1, rounds + 1):
                 if not ra[i][1] <= rc[i][1] <= rb[i][1]:
                     fails.append("range %d upper A=%d C=%d B=%d" % (i, ra[i][1], rc[i][1], rb[i][1]))
         else:
+            skipped = True
             notes.append("range count changed A=%d B=%d: per-boundary bracket not applicable" % (len(ra), len(rb)))
         for name, X in (("A", A), ("B", B)):
             if X["tip"] is None or X["live_hi"] is None or X["lag_cp"] != X["tip"] - X["live_hi"]:
@@ -429,25 +529,30 @@ for k in range(1, rounds + 1):
             fails.append("lag_s C=%s nearest=%s" % (C["lag_s"], near["lag_s"]))
     ok = not fails
     passed += ok
+    changed += skipped
     g = lambda X, f: "" if X is None else X[f]
     row = [k, c0, c1, c1 - c0, g(B, "at"), g(B, "tip_at"), "" if B is None else B["at"] - c1,
            g(A, "live_hi"), g(C, "live_hi"), g(B, "live_hi"), g(A, "tip"), g(C, "tip"), g(B, "tip"),
            g(A, "lag_s"), g(C, "lag_s"), g(B, "lag_s"),
            "/".join(str(len(X["ranges"])) if X else "-" for X in (A, C, B)),
+           "/".join(str(len(X["missing"])) if X else "-" for X in (A, C, B)), "/".join(ident),
+           "/".join(str(g(X, "floor")) if X else "-" for X in (A, C, B)), int(skipped),
            "PASS" if ok else "FAIL", "; ".join(fails + notes)]
     out.write("\t".join(str(x) for x in row) + "\n")
     out.flush()
-    print("round=%d C_start=%d C_end=%d B.sampled_at_ms=%s B.tip_at_ms=%s live_hi=%s/%s/%s tip=%s/%s/%s %s %s"
+    print("round=%d C_start=%d C_end=%d B.sampled_at_ms=%s B.tip_at_ms=%s live_hi=%s/%s/%s tip=%s/%s/%s ranges=%s missing=%s missing_is_gaps=%s floor=%s count_changed=%d %s %s"
           % (k, c0, c1, g(B, "at"), g(B, "tip_at"), g(A, "live_hi"), g(C, "live_hi"), g(B, "live_hi"),
-             g(A, "tip"), g(C, "tip"), g(B, "tip"), "PASS" if ok else "FAIL", "; ".join(fails + notes)))
+             g(A, "tip"), g(C, "tip"), g(B, "tip"), row[16], row[17], row[18], row[19], int(skipped), "PASS" if ok else "FAIL",
+             "; ".join(fails + notes)))
     sys.stdout.flush()
-print("rounds=%d passed=%d" % (rounds, passed))
+print("rounds=%d passed=%d count_changed=%d" % (rounds, passed, changed))
 PY
 )
   printf '%s\n' "$out" | sed -e '$d' | while IFS= read -r l; do log "R2 $l"; done
   last=$(printf '%s\n' "$out" | tail -n 1)
   r_sub "rounds run" "$(kv "$last" rounds)" eq "$R2_ROUNDS"
   r_sub "rounds passed" "$(kv "$last" passed)" eq "$R2_ROUNDS"
+  r_sub "rounds with a count change, so no boundary check (count_changed)" "$(kv "$last" count_changed)" le 2
   r_end "A <= coverage <= B in all $R2_ROUNDS rounds (r2-rounds.tsv)"
 }
 
@@ -634,7 +739,7 @@ r8() {
 }
 
 main() {
-  local busy left role f pid
+  local busy left role f pid found m0 m1
   need_bin "$SUIX"
   echo "knobs: SCRATCH=$SCRATCH SMOKE=$SMOKE_RUN DASH_LISTEN=$DASH_LISTEN DASH_OPEN_SECS=$DASH_OPEN_SECS R1_CHANGES=$R1_CHANGES R2_ROUNDS=$R2_ROUNDS R3_ROUNDS=$R3_ROUNDS LAG_FIRE_SECS=$LAG_FIRE_SECS LAG_CLEAR_MAX_SECS=$LAG_CLEAR_MAX_SECS R8_GAP_SECS=$R8_GAP_SECS R10_REMOTE_OUT=$R10_REMOTE_OUT SCRATCH_STORE_MAX_BYTES=$SCRATCH_STORE_MAX_BYTES SCRATCH_BACKFILL_MAX_BYTES=$SCRATCH_BACKFILL_MAX_BYTES FLOOR_TIME=$FLOOR_TIME" >> "$EV/run-info.txt"
   if [ "$SMOKE_RUN" = 1 ]; then smoke "SMOKE=1"; fi
@@ -674,7 +779,17 @@ main() {
         die "suix $role (pid $pid) is running on $STORE: stop it first; 07 starts live and backfill itself"
       fi
     done
+    found=$(suix_running)
+    [ -z "$found" ] || die "suix live/backfill already running, nothing started (stop it first; 07 starts its own): $(printf '%s' "$found" | tr '\n' ';')"
+    m0=$(wm_mtimes)
+    sleep 10
+    m1=$(wm_mtimes)
+    [ "$m0" = "$m1" ] || die "watermarks of $STORE moved during a 10 s watch, nothing started: before [$(printf '%s' "$m0" | tr '\n' ';')] after [$(printf '%s' "$m1" | tr '\n' ';')]"
+    log "no suix live/backfill process and watermarks unchanged for 10 s"
   fi
+  ctrl_save
+  # set +e: under set -e, (exit $rc) would end the trap before _on_exit (cleanup and the result line).
+  trap 'rc=$?; set +e; restore_control; (exit $rc); _on_exit' EXIT
   { echo "store=$STORE"; echo "control=$CTRL"; echo "history=$HIST"; } >> "$EV/run-info.txt"
 
   LIVE_LOG=$EV/live-1.log
@@ -714,6 +829,7 @@ main() {
   log "backfill stopped (SIGTERM), exit $EXIT_RC"
   stop_pid "$LIVE_PID"
   log "live stopped (SIGTERM), exit $EXIT_RC"
+  restore_control
 }
 
 run_main 07-dash main
