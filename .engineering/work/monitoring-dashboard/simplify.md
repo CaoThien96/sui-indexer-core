@@ -1,54 +1,43 @@
-# Simplify: monitoring-dashboard unit snapshot (diff 244137d..b57c44f)
-Architect, 2026-12-31T11:29 UTC+7. All path:line at b57c44f. Callers checked with `git grep -n <name> b57c44f -- indexer/`. check.sh PASS at b57c44f (/workspace/md-snapshot-logs/check.log).
+# Simplify: monitoring-dashboard unit control (diff 4da24c3..3c5e8ab)
+Architect, 2026-12-31T12:20 UTC+7. All path:line at 3c5e8ab. Callers checked with `git grep -n <name> 3c5e8ab -- indexer/`. Builder check.sh PASS and scope PASS (4 files) in /workspace/md-control-logs/check.log; dash_control 6 passed (/workspace/md-control-logs/dash_control.log:13). The snapshot unit's simplify content is in git at 5e101d5.
 
 ## Rulings
-1. Watermark cache keyed on file name + bytes (snapshot.rs:439-475), chunks.tsv kept on mtime+size (snapshot.rs:327-331, 428-432): **accept**.
-   - Why: the stale read is real. /workspace/md-snapshot-logs/first-build.log:50-51 shows test (b) at 15000 instead of 20000 after a same-size rewrite.
-   - Budget: watermark files are 192 bytes each (scratch stores under /workspace/scratch-sui-indexer-core/*/_metadata/watermarks). There is one per started chunk plus live; about 50 at the 47 GB backfill cap (about 1 GB per 10,000-checkpoint chunk; estimate, unverified). Reading them is about 50 open+read calls of 192 B per tick, about 10 KB, against the spec's tick p99 of 100 ms (spec R9). The mtime key already needed one stat per file, so the extra cost is one read per file.
-   - chunks.tsv cannot go stale the same way. Its only writer is chunks::append_finished (backfill.rs:245 -> chunks.rs:137-153), which opens with O_APPEND and writes at least one full row. Every finish therefore grows the size, and the (mtime, size) key changes; the file is never rewritten or truncated by suix. Only a hand edit to exactly the same length could fool it, and the dashboard does not need to handle that.
-   - plan.md unit 2 is amended; decisions.tsv has a row.
-2. `Sample.archive.count_429_window` stays None in the sampler (snapshot.rs:291, :739) and the server fills it from `History::count_429` (history.rs:329-335): **accept**.
-   - Spec "429 window" defines the count as the sum of the stored per-sample deltas over 24 h. Those deltas live in History, which the Sampler does not own (plan unit 2 builds Sample and History as separate pieces; unit 4 runs the loop "SSE broadcast from the 1 s sampler, history append").
-   - Obligation for unit server (written into plan.md unit 4 as test (h)): each tick does sample -> history.append(&sample) -> `sample.archive.count_429_window = Some(history.count_429(sample.sampled_at_ms))` -> broadcast/store as /api/status. A None must never reach the page after the first tick.
-3. History lines carry each role's last 429 counter (history.rs:106-123, written at :290-308, restored in open() :190-252): **accept, needed**.
-   - Spec "429 window" says 429s of a still-running process that happened while the dashboard was down land in the first sample after it comes back, and a new (pid, started_at_ms) counts its full value. After a dashboard restart, the only way to tell "same instance, delta = value - previous" from "new instance, full value" is the last (instance, total) seen before the restart.
-   - Without the mark, the first sample after every restart would count each running process's whole fetch_429_total again (double count).
-   - Size: one CounterMark is about 55 B of JSON per role (`"live_429":{"pid":..,"started_at_ms":..,"total":..}`), so at most about 110 B per line next to a record of about 150 B. At 86,400 lines a day that is about 9.5 MB extra, about 22 MB for the 24 h on disk (spec D4 estimated ~26 MB/day). It is written only when the role has archive data (skip_serializing_if, history.rs:112-115). No change.
+1. Mutex per ControlWriter instance (control.rs:41-45, :76): **accept; the server must share one writer.** plan.md unit 4 now has test (j).
+   - Spec "Control write algorithm" says "Serialized by a mutex". The struct is the natural owner.
+   - Two writers would break more than "last writer wins". Every write uses the same temp name `<name>.dash-new` (control.rs:171-176) and opens it with truncate (:178-182). Two unserialized writes can truncate and interleave in one temp file, then rename the other request's bytes (or a mix) over control.toml. The compare at (6) does not catch this, because control.toml itself has not changed yet.
+   - Obligations for unit server:
+     - One `ControlWriter` in the shared app state (`Arc`), built once in the `Dash` arm. Handlers must never call `ControlWriter::new()`.
+     - The call runs in `tokio::task::spawn_blocking`, because it holds a std Mutex across file I/O and fsync.
+   - Test (j): 50 rounds of two concurrent POSTs through the router, `{"paused":true}` and `{"max_streams":3}`, on a file `paused=false, max_streams=4`. Both answer 200, and the file has both paused = true and max_streams = 3 every round (no lost update, no `.dash-new` left).
+2. Range check before the lock and the read (control.rs:71-75), so OutOfRange wins over Invalid: **accept.**
+   - The spec's 8 steps do not include the range check. The API section lists 400 (value out of range) and 409 (file does not parse) as separate answers with no order between them.
+   - 400 is pure input validation at the trust boundary and needs no file access. It also never takes the lock, so a bad request cannot queue behind a write.
+   - The user's view: with both problems, they first see "value out of range", which is about what they just typed. After fixing the value they get 409 "fix control.toml by hand". Both messages are true, and nothing is written in either case (test (e) asserts the file is unchanged).
+   - Values that cannot be a usize (negative, non-integer, string) never reach `Change::MaxStreams(usize)`. The server must answer 400 for them itself (unit 4 test (j) part 2).
+3. A new control.toml gets the default mode (umask): **accept.**
+   - Spec step (5) asks for "B0's permissions". A missing file has none, and the spec says nothing else about new files.
+   - The existing-file path keeps the mode: perms are read at control.rs:143 and set on the temp file before fsync and rename (:184-186). Test f checks 0o640 through a symlink and 0o600 on a plain file (tests/dash_control.rs:145, :167, :174, :177).
+   - Owner and group are not copied. The dashboard runs as the same user as the indexer, so no change.
+4. Symlinks followed by hand, up to 40 deep (control.rs:87-113): **accept; `std::fs::canonicalize` is not equivalent.**
+   - Rename-in-place holds. Temp and rename use the resolved target and its directory (control.rs:141, :170-176, :212), so the target is replaced and the link is kept. Test f asserts the link still points to `real/control.toml` and the target has the new bytes (tests/dash_control.rs:153-166). This matches spec step (1) ("resolved control path (symlink target...)") and the Data risk ("written through to its target").
+   - Why not canonicalize: it calls realpath, which fails with NotFound for a dangling link or a missing file. The spec requires "missing file = empty" (step 1), and test (b) creates a missing file. A link whose target does not exist yet must create the target, not fail. The hand loop returns the final path on NotFound (:101).
+   - Loops: a symlink cycle stops after 40 hops with "too many symlinks" (WriteError::Write, so 500). 40 matches the Linux ELOOP limit, so the error is clear and the file is not touched.
+   - Relative targets resolve against the link's directory (:97), as the kernel does. Intermediate directory symlinks are left to the kernel; they do not change which file the rename replaces.
 
 ## Simplify items (removals, no behaviour change)
-1. snapshot.rs:439-440: a stale duplicate comment. It says the key is "name, mtime and size", and the next comment (:441-443) contradicts it. Delete :439-440. Also fix the module doc at snapshot.rs:4-5 ("chunks.tsv and the chunk watermarks are cached by mtime and size") to "chunks.tsv is cached by mtime and size; watermark files are read every tick". Check: text only.
-2. snapshot.rs:337 and :444-475: the watermark cache saves nothing.
-   - The key reads every file's bytes every tick (:444-452), so a hit only skips parsing about 50 JSON files of 192 B.
-   - Remove `ChunkCache.wm_stamp` and the `if self.chunks.wm_stamp.as_ref() != Some(&wm)` branch, and rebuild `self.chunks.watermarks` from `wm` every tick. The output is identical by construction.
-   - Check: `git grep -n wm_stamp b57c44f -- indexer/` shows only :337, :454, :474. tests/dash_snapshot.rs (b) still gives 15000 then 20000.
-3. snapshot.rs:599, :606-609 and :760-769: `chunks::plan` is rebuilt twice per tick. That is about 29k chunks for a full-history floor (estimate, unverified), each followed by a linear `find` per watermark. The lookup always equals the fallback formula already next to it, `(lo + (t_hi - lo) % CHUNK_SIZE).min(t_hi)` (same as cap.rs:97):
-   - for a plan chunk lo = l0 - 10000(k+1), the formula gives lo + 9999 = its hi;
-   - for the floor chunk, (l0 - 1 - floor) % 10000 = hi - floor (chunks.rs:46-58).
-   Changes:
-   - Delete the plan lookups and keep only the formula. Make it one private `fn chunk_hi(lo, t_hi) -> u64` used by both places; this removes the duplicate closure.
-   - Set `plan_chunks = Some((l0 - floor).div_ceil(CHUNK_SIZE) as usize)`, which equals `chunks::plan(l0, floor).len()` (one chunk per started 10,000 below l0, the last clipped at floor).
-   - Drop the `plan` and `floor` parameters from `current_chunk` (floor is only used to build the plan, :760).
-   Check: tests (b) and the current-chunk cases in tests/dash_snapshot.rs unchanged and passing; `git grep -n "chunks::plan" b57c44f -- indexer/src/dash` returns nothing afterwards.
-4. history.rs:184, :197, :245-247, :262, :310, :330-334, :351-352: `History.deltas` duplicates `records[i].delta_429`. Both are pushed at the same three places and pruned by the same rule (:349-352), and records already carry (sampled_at_ms, delta_429). Remove the field and have `count_429` sum `self.records` with the same window filter. Check: tests/dash_snapshot.rs:497, :508, :512 unchanged.
-5. history.rs:48, :61-64, :78-90: `Delta429.deltas`, `push_stored` and `window_sum` are dead in production.
-   - `push_stored` has no caller.
-   - `window_sum` is called only from tests/dash_snapshot.rs:460-474.
-   - `Delta429.deltas` is never pruned, so inside a long-running History it grows by 86,400 entries per role per day without bound. Removing it also fixes that, with no visible change.
-   - Keep `observe` (returning the delta), `last` and `restore_last`.
-   - In tests/dash_snapshot.rs, move the window assertions at :460, :468, :470-474 to History. Same values through `History::append_record` with delta_429 = 0, 2, 3, 1 at the same times, then `count_429`. This keeps the exactly-24-h boundary case. These are the unit's own new tests, and the asserted values are unchanged.
-   Check: `git grep -n "window_sum\|push_stored" -- indexer/` returns nothing.
+1. control.rs:102-106: the arm rebuilds what `io()` (control.rs:81-85) already does. Replace it with `Err(e) => return io(Err(e), "stat", &cur),`. The error text stays "stat <path>".
+   Check: `git grep -n 'context(format!("stat' 3c5e8ab -- indexer/src/dash/control.rs` shows only :104 and nothing after.
+2. control.rs:120-122: same duplication. Replace it with `Err(e) => io(Err(e), "read control", path),`. The text stays "read control <path>".
+   Check: `git grep -n 'read control' 3c5e8ab -- indexer/src/dash/control.rs` shows only :121 before, and only the io call after.
 
-Looked at and kept:
-- snapshot.rs:190-200 `pid_alive` duplicates the private store.rs:292-302. Sharing it would touch store.rs, which is outside this diff; leave it.
-- snapshot.rs:797-799 `lock` duplicates the private status.rs helper (the same reason).
-- ProcessesPanel::get (snapshot.rs:238-245) is used by history.rs:281. ArchivePanel::label / ProcessState::label are used by the page and tests. chunk_pct is pub for tests/dash_snapshot.rs:321-323.
+Kept: `ControlWriter::new` (:48-50) duplicates the derived Default, but six tests call it (tests/dash_control.rs:41, 67, 85, 106, 125, 149), so removing it would mean editing tests.
 
 ## Spec/plan compliance before VERIFY
-A. store_bytes tracked mode re-stats the open chunk every tick. snapshot.rs:569 calls `cap::tracked` each tick, which stats every checkpoint number of each started, unfinished chunk (cap.rs:90-100): up to 10,000 `stat` calls per open chunk per tick. Spec Design says to cache "sizes of files below a chunk's committed watermark". Not implemented. Ruling: the spec's hard bound is R9 (tick p99 <= 100 ms), so prove it rather than add a cache now.
-   - plan unit 4 test (g) must use a fixture with one started chunk of 10,000 files and a fresh live status (tracked mode).
-   - If p99 > 100 ms there, add the cache in snapshot.rs in that unit.
-   Written into plan.md unit 4 (g).
-B. Download rate on a new instance. Rates (snapshot.rs:363-399) skips the first observation of an instance instead of counting its full value as spec "429 window" last bullet says ("same delta rule on bytes_total and fetch_ok_total"). Accept the code. Counting the full value would put every byte since process start into one 10 s window, a fake spike of up to GBs/s after every dashboard or indexer restart. The spec text goes to the deferred alignment batch with the D6 sui-http wording. No H2: no risk class changes.
-C. Minute prune. `History::prune` exists (history.rs:338-353), but only `open` calls it. The spec's "every minute: same prune" is the server loop's job; plan unit 4 Code already says "minute prune". Test (f) there must show a record crossing 24 h disappears without a restart (injected clock).
-D. `rates` divides by the full 10 s even during the first seconds after start (snapshot.rs:395), so download_bps reads low for up to 10 s. That is cosmetic and inside the spec's "averaged over the last 10 s". No change.
-E. Unit 2's check holds: check.sh PASS, scope PASS for 6 files (/workspace/md-snapshot-logs/check.log, scope.log).
+A. Unit 3's own plan (a)-(f) is met. The six tests pass, and steps (1)-(8) map one to one onto control.rs:140-223.
+B. Server obligations not yet covered by unit 4 tests (added as plan.md unit 4 test (j)):
+   - one shared writer and two concurrent POSTs (ruling 1);
+   - 400 for -1, 2.5 and "3";
+   - 409 for an unparsable file, with a body containing "fix control.toml by hand" (spec API) and the file unchanged;
+   - WriteError -> HTTP mapping: OutOfRange 400, Invalid 409, Conflict 409, Write 500.
+C. If the directory fsync fails after a successful rename (control.rs:220), the result is 500 even though control.toml already has the new bytes. Accept: the page re-reads the file every tick (spec Control panel) and shows the real value within 1 s. The server's 500 message should not say "nothing written". Noted for unit 4, no test.
+D. A dangling symlink (target missing) is not tested. resolve() handles it (:101), and step (1) covers it. Optional for VERIFY; not a plan gap.
