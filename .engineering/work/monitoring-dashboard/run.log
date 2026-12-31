@@ -66,3 +66,25 @@ ts	node	from	to	status	round	sha	artifact	note
 2026-12-31T13:51:42+0700	BRIEF	eng-lead	eng-verifier	sent	task:0	52b1496549bf	.engineering/work/monitoring-dashboard/briefs/24-VERIFY.md	VERIFY
 2026-12-31T14:01:47+0700	VERIFY	eng-verifier		PASS	task:0	c4d747652eb13384a3e34464775e7c8e80d3673c	.engineering/work/monitoring-dashboard/verify-report-server-2.md	server follow-ups k,l: 0 findings; throttle test 20/20 + 20/20
 2026-12-31T14:03:08+0700	MERGE			human	-	52b1496549bf		PR #22 (merge commit 620a0d9b539e4b505b380f4df43a9ee74ef8761b)
+2026-12-31T14:17:26+0700	PR			done	-	52b1496549bf	https://github.com/CaoThien96/sui-indexer-core/pull/23	PR #23 open, eng-checks run 52920441949 success; head e390e85 = verified c4d7476 + run.log
+2026-12-31T14:18:00+0700	PR	eng-release-ops		PASS	-	e390e8598daf9ac67ed6f2920dc145700a04fa6b		PR #23 open, eng-checks 52920441949 success; head = c4d7476 + run.log
+2026-12-31T14:32:01+0700	PR	human		MERGED	-	d29b71f3d7785d645c1824d3b8ab05034b5fa1ae		PR #23 merged by Thien 2026-12-31 14:30 ICT
+2026-12-31T14:32:01+0700	BRIEF	eng-lead	eng-builder	sent	task:0	52b1496549bf	.engineering/work/monitoring-dashboard/briefs/25-BUILD.md	BUILD
+2026-12-31T14:32:43+0700	CHECK	eng-builder		FAIL	task:0	d29b71f3d778		lint typecheck
+2026-12-31T14:53:28+0700	ROUND			check	task:1	52b1496549bf	ref=L73	
+2026-12-31T14:53:58+0700	BUILD	eng-builder		PASS	task:1	2795e9073fc4ea6bec92f40d14b911f00b2d9863		done-dash: smoke exit 3 with all 10 R PASS, R2 10/10 new method; early CHECK FAIL (unit task, lint typecheck, 14:32) counted round 1/2; lead rerun check RESULT PASS
+2026-12-31T14:53:58+0700	BRIEF	eng-lead	eng-architect	sent	-	52b1496549bf	.engineering/work/monitoring-dashboard/briefs/26-SIMPLIFY.md	SIMPLIFY
+2026-12-31T14:58:12+0700	SIMPLIFY	eng-architect		ISSUES	-	503a7c3a03fac2c2ec9bf85fa56fd5601633e34b	.engineering/work/monitoring-dashboard/simplify.md	done-dash: own-process mode accepted; F1 (refuse if suix live/backfill running) + F2 (restore control.toml) blocking; F3 missing in R2, F4 count_changed; R2 before/after wording for Thien
+2026-12-31T14:58:12+0700	BRIEF	eng-lead	eng-builder	sent	task:1	52b1496549bf	.engineering/work/monitoring-dashboard/briefs/27-BUILD.md	BUILD
+2026-12-31T15:16:51+0700	BUILD	eng-builder		BLOCKED	task:1	503a7c3a03fac2c2ec9bf85fa56fd5601633e34b		F1-F4 drafted uncommitted; F3 missing direction rule gives false R2 FAIL (gap bounds move opposite ranges); F2 trap needs set +e under set -e; Architect ruling
+2026-12-31T15:19:26+0700	SIMPLIFY	eng-architect		PASS	-	bfd0f2897af4fd4cf3893c18ae736132e0cc4885	.engineering/work/monitoring-dashboard/simplify.md	rulings: R2 missing checked as identity gaps(ranges,floor); trap with set +e accepted; PR wording corrected. scope FAIL only from Builder's uncommitted 07-dash.sh (commit holds 3 doc files, verified)
+2026-12-31T15:27:25+0700	BUILD	eng-builder		PASS	task:1	2c5bf643f5b3b5fa107fbdc3b7a40fcc0c5a9baa		done-dash F1-F4 + rulings; smoke exit 3 all R PASS, R2 10/10 identity; check PASS
+2026-12-31T15:27:25+0700	BRIEF	eng-lead	eng-verifier	sent	task:1	52b1496549bf	.engineering/work/monitoring-dashboard/briefs/28-VERIFY.md	VERIFY
+2026-12-31T09:25:36+0000	VERIFY	eng-verifier		ISSUES	task:1	2c5bf643f5b3b5fa107fbdc3b7a40fcc0c5a9baa	.engineering/work/monitoring-dashboard/verify-report-done-dash.md	done-dash: important: SCRATCH=0 with control.toml missing aborts in R10 (sha256_of on missing file, :329/:339); nits: group SIGINT exit 141 via tee, missing+symlink later skip, README omits F1/F2
+2026-12-31T09:25:36+0000	ROUND			manual	done-dash:1	52b1496549bf		
+2026-12-31T16:58:34+0700	ROUND			verify	task:2	52b1496549bf	ref=L83	
+2026-12-31T16:59:12+0700	BUILD	eng-builder		PASS	task:2	5d9e06e0482d1b20bf0e9e374ed218df3fc9f4f8		done-dash fix round: missing control.toml handled, exit 130 on group SIGINT, README; builder check FAIL only on run-log sync (not a code step); lead rerun RESULT PASS. Note: my 16:25 round was mis-tagged unit done-dash (manual); recounted on unit task (verify) -> task 2/2
+2026-12-31T16:59:12+0700	BRIEF	eng-lead	eng-verifier	sent	task:2	52b1496549bf	.engineering/work/monitoring-dashboard/briefs/29-VERIFY.md	VERIFY
+2026-12-31T17:21:40+0700	VERIFY	eng-verifier		PASS	task:2	5d9e06e0482d1b20bf0e9e374ed218df3fc9f4f8	.engineering/work/monitoring-dashboard/verify-report-done-dash-2.md	done-dash re-verify: 3 fixed, 1 repeat nit (missing->symlink skip, intended per simplify.md:39)
+2026-12-31T17:21:40+0700	BRIEF	eng-lead	eng-release-ops	sent	-	52b1496549bf	.engineering/work/monitoring-dashboard/briefs/30-PR.md	PR
+2026-12-31T17:23:09+0700	MERGE			human	-	52b1496549bf		PR #23 (merge commit d29b71f3d7785d645c1824d3b8ab05034b5fa1ae)
