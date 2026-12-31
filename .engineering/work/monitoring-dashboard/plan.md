@@ -82,6 +82,11 @@ Unit ids are round.sh-valid (^[A-Za-z0-9][A-Za-z0-9._-]{0,23}$, .engineering/rou
    - lag_cp: X.lag_cp = X.tip - X.live_hi for X in {A, B}, plus the tip bracket;
    - |lag_s(C) - lag_s(nearest of A, B)| <= 2.
    Log per round: C_start, C_end, B.sampled_at_ms and B.tip_at_ms. A round that cannot get a B within 10 s is FAIL, not skipped. This replaces the B.sampled_at > C_end-only rule (spec.md:171); Thien confirms it at the PR.
+   Amended 2026-12-31T14:57+0700 (Architect, SIMPLIFY done-dash at 2795e90): with SCRATCH=0 the script runs on the store of SUIX_CONFIG with live, backfill and dash started and stopped by the script (Thien stops his own first; the script refuses while any suix live/backfill runs or the watermarks move, and restores control.toml on exit). SCRATCH=1 uses a scratch store. This replaces "against the running indexer". Follow-ups for unit done-dash in one commit, same check (simplify.md section 1 and 4):
+   - F1 (blocking): refuse on `pgrep -fl 'suix( .*)? (live|backfill)( |$)'` or on a watermark mtime change during a 10 s watch (07-dash.sh after :668);
+   - F2 (blocking): save control.toml at the start, restore it at the end and in an EXIT trap that keeps the exit code, and skip the restore with a note if Thien edited it;
+   - F3: compare missing in R2 (07-dash.sh:366-373, same loop as :412-422);
+   - F4: FAIL R2 when more than 2 of 10 rounds had a range-count change and so no boundary check (07-dash.sh:421-422, last line).
 
 ## Parallel units
 - control runs in parallel with snapshot after status merges: disjoint files (dash/control.rs, tests/dash_control.rs, Cargo.toml for toml_edit) vs (dash/snapshot.rs, alerts.rs, history.rs, tests/dash_snapshot.rs, tests/dash_history.rs). Only control touches Cargo.toml/Cargo.lock in that pair. Max 2 worktrees at once.
