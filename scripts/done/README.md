@@ -128,6 +128,12 @@ scripts/done/07-dash.sh                       # your store (SUIX_CONFIG, default
 SCRATCH=1 scripts/done/07-dash.sh             # a fresh store under SUIX_WORK instead
 SCRATCH=1 SMOKE=1 DASH_LISTEN=127.0.0.1:18790 scripts/done/07-dash.sh   # trial on the Linux box
 ```
+- Your store (`SCRATCH=0`, the default) is guarded. The run refuses with exit 2, starting nothing, while any
+  `suix live` or `suix backfill` process runs (pgrep) or the store's watermarks move during a 10 s watch: stop
+  yours first and restart them after the run. Your `control.toml` is saved at the start and put back on exit,
+  also on Ctrl-C (exit 130): the same bytes, written with `cat`, so a symlink and the permissions stay. A file
+  that was missing at the start is removed again. If it was edited outside the script during the run, the
+  restore is skipped with a note in the result line (start bytes in `control.orig` in the work folder).
 - `DASH_LISTEN` (default `127.0.0.1:8790`): if anything already listens on that port, the run prints FAIL
   naming the port and exits 1 before starting anything. It never picks another port.
 - R10 other host: the run prints `curl -m 5 http://<this-mac-ip>:<port>/; echo curl_exit=$?`. Run it on a

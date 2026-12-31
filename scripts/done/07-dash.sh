@@ -10,7 +10,8 @@
 #             and suix backfill first: this script starts both, restarts live for R6, stops both at
 #             the end (SIGTERM, watermarks committed). Restart them yourself afterwards. Refuses (exit 2,
 #             nothing started) while any suix live/backfill runs (pgrep) or the watermarks move in 10 s.
-#             control.toml is saved at the start and restored on exit (skipped with a note if edited).
+#             control.toml is saved at the start and restored on exit, also on Ctrl-C (removed if it was
+#             missing at the start; skipped with a note if edited outside the script). Ctrl-C -> exit 130.
 #  DASH_LISTEN (default 127.0.0.1:8790). Anything already listening on its port -> FAIL naming the
 #             port and DASH_LISTEN, exit 1, nothing started; another port is never picked.
 # Order: R10, R1, R2, R3, R4, R5, (dashboard open DASH_OPEN_SECS) R9, R7, R6, R8.
@@ -192,8 +193,10 @@ bf_n() { sval 'd["backfill"]["progress"]["counted"]["n"]'; }
 bf_n_gt() { local n; n=$(bf_n); is_int "$n" && [ "$n" -gt "$1" ]; }
 
 # diff_only_key <diff file> <key>: true when the diff changes exactly one line, the key's line.
-diff_only_key() {
+diff_only_key() { # the key's line changed, or was added to a missing (empty) control.toml; nothing else
   if [ "$(grep -c '^[<>]' "$1")" = 2 ] && [ "$(grep -Ec "^[<>][[:space:]]*$2[[:space:]]*=" "$1")" = 2 ]; then
+    echo true
+  elif [ "$(grep -c '^[<>]' "$1")" = 1 ] && [ "$(grep -Ec "^>[[:space:]]*$2[[:space:]]*=" "$1")" = 1 ]; then
     echo true
   else echo false; fi
 }
@@ -270,6 +273,7 @@ PY
 
 ctrl_sha() { if [ -e "$CTRL" ]; then sha256_of "$CTRL"; else echo missing; fi; }
 ctrl_mark() { [ -z "$CTRL_SAVED" ] || ctrl_sha > "$WORK/control.last"; } # after every write by this script or its POSTs
+ctrl_copy() { if [ -e "$CTRL" ]; then cat "$CTRL" > "$1"; else : > "$1"; fi; } # missing = empty, as the dash reads it
 
 ctrl_save() { # control.toml bytes at the start -> $WORK/control.orig (or "missing")
   if [ -e "$CTRL" ]; then cat "$CTRL" > "$WORK/control.orig"; CTRL_SAVED=present; else CTRL_SAVED=missing; fi
@@ -305,6 +309,11 @@ restore_control() {
   fi
 }
 
+# exit_out (EXIT trap): SIGPIPE is ignored first, so a log line that cannot be written means run_main's tee
+# is gone (Ctrl-C reaches the whole process group). The rest (restore note, cleanup, result line) then
+# goes to fd 3, this script's own stdout saved before run_main, and the exit code stays 130.
+exit_out() { log "exit trap: restore control.toml if still due, cleanup" 2>/dev/null || exec >&3 2>&3; }
+
 # ---- requirements ----
 
 r10() {
@@ -326,7 +335,7 @@ r10() {
   r_sub "suix dash --listen 0.0.0.0:$DASH_PORT exit code" "$rc" eq 2
   code=$(hcurl -sS -m 5 -o "$EV/r10-host.txt" -w '%{http_code}' -H 'Host: evil.example' "$BASE/api/status" 2>/dev/null || true)
   r_sub "GET /api/status with Host: evil.example" "$code" eq 421
-  sha=$(sha256_of "$CTRL")
+  sha=$(ctrl_sha)
   code=$(hcurl -sS -m 5 -o "$EV/r10-no-token.txt" -w '%{http_code}' -X POST -H 'Content-Type: application/json' \
     -H "Origin: $BASE" --data '{"paused":true}' "$BASE/api/control" 2>/dev/null || true)
   r_sub "POST without token" "$code" eq 403
@@ -336,7 +345,7 @@ r10() {
   code=$(hcurl -sS -m 5 -o "$EV/r10-text-plain.txt" -w '%{http_code}' -X POST -H 'Content-Type: text/plain' \
     -H "x-suix-dash-token: $TOKEN" -H "Origin: $BASE" --data '{"paused":true}' "$BASE/api/control" 2>/dev/null || true)
   r_sub "POST with token as text/plain" "$code" eq 403
-  r_sub "control.toml unchanged by the refused POSTs" "$(sha256_of "$CTRL")" eq "$sha"
+  r_sub "control.toml unchanged by the refused POSTs" "$(ctrl_sha)" eq "$sha"
   hdr=$EV/r10-headers.txt
   : > "$hdr"
   for p in / /api/status /api/history; do hcurl -sS -m 5 -D - -o /dev/null "$BASE$p" >> "$hdr" 2>/dev/null || true; done
@@ -572,7 +581,7 @@ r3() {
 r4() {
   local nl nb n1 n2
   r_begin R4 "Pause / Resume through the API"
-  cp "$CTRL" "$WORK/control-before-pause.toml"
+  ctrl_copy "$WORK/control-before-pause.toml"
   nl=$(log_lines "$LIVE_LOG")
   nb=$(log_lines "$BF_LOG")
   r_sub "POST paused=true" "$(post_control pause '{"paused":true}')" eq 200
@@ -589,7 +598,7 @@ r4() {
   echo "paused: N after 30 s settle=$n1, 60 s later=$n2" >> "$EV/r4-n.txt"
   r_sub "backfill N is known" "$(yes_if is_int "$n1")" eq yes
   r_sub "backfill N unchanged over 60 s while paused" "$n2" eq "$n1"
-  cp "$CTRL" "$WORK/control-before-resume.toml"
+  ctrl_copy "$WORK/control-before-resume.toml"
   nl=$(log_lines "$LIVE_LOG")
   nb=$(log_lines "$BF_LOG")
   r_sub "POST paused=false" "$(post_control resume '{"paused":false}')" eq 200
@@ -789,7 +798,7 @@ main() {
   fi
   ctrl_save
   # set +e: under set -e, (exit $rc) would end the trap before _on_exit (cleanup and the result line).
-  trap 'rc=$?; set +e; restore_control; (exit $rc); _on_exit' EXIT
+  trap 'rc=$?; set +e; trap "" PIPE; exit_out; restore_control; (exit $rc); _on_exit' EXIT
   { echo "store=$STORE"; echo "control=$CTRL"; echo "history=$HIST"; } >> "$EV/run-info.txt"
 
   LIVE_LOG=$EV/live-1.log
@@ -832,4 +841,5 @@ main() {
   restore_control
 }
 
+exec 3>&1 # exit_out's way to the terminal when tee is gone
 run_main 07-dash main
