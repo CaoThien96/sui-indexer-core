@@ -1,0 +1,24 @@
+# run-log v2	run_id=monitoring-dashboard-20261229	project=sui-token-analytics
+ts	node	from	to	status	round	sha	artifact	note
+2026-12-29T20:29:41+0700	INTAKE	eng-ba	eng-lead	done	-	52b1496549bf	.engineering/work/monitoring-dashboard/intent.md	
+2026-12-29T20:30:45+0700	H1	eng-lead		pending	-	52b1496549bf		intent PR opened from intent/monitoring-dashboard (intent sha 9f07dadb)
+2026-12-29T22:44:53+0700	BRIEF	eng-lead	eng-builder	sent	proto:0	52b1496549bf	.engineering/work/monitoring-dashboard/briefs/01-BUILD.md	BUILD
+2026-12-29T22:47:21+0700	CHECK	eng-builder		FAIL	proto:0	52b1496549bf		lint typecheck
+2026-12-30T15:07:54+0700	H1	human	eng-lead	approved	-	f26bbf4540e0efee6538287c17cd684cb4a64afb	.engineering/work/monitoring-dashboard/intent.md	PR #17 merged 2026-12-30 08:58 UTC+7, merge f26bbf4 (also phase: active); guard approval APPROVED
+2026-12-30T15:07:54+0700	RESTATE	eng-lead	human	done	-	f26bbf4540e0efee6538287c17cd684cb4a64afb	.engineering/work/monitoring-dashboard/restate.md	awaiting Thien confirm
+2026-12-30T21:12:12+0700	RESTATE	human	eng-lead	confirmed	-	f26bbf4540e0efee6538287c17cd684cb4a64afb		Thien 'Xác nhận' 2026-12-30 21:12 UTC+7
+2026-12-30T21:12:12+0700	BRIEF	eng-lead	eng-architect	sent	-	f26bbf4540e0	/workspace/projects/sui-indexer-core/.engineering/work/monitoring-dashboard/briefs/02-DESIGN.md	DESIGN
+2026-12-30T21:24:13+0700	DESIGN	eng-architect	eng-lead	PASS	-	f3fde0397d623383eee9eadb82d698e7082e62f0	.engineering/work/monitoring-dashboard/spec.md	new-architecture, security; architect scope PASS
+2026-12-30T21:24:15+0700	H2	eng-lead	human	pending	-	20624c21ee81595a43c74f7cf4f1c9336feb8a60		spec PR #19 opened
+2026-12-30T21:45:47+0700	H2	human	eng-lead	approved	-	6e8bafa6ba3fe4f2c764ab78ae32aad2b7e3593a	.engineering/work/monitoring-dashboard/spec.md	PR #19 merged 2026-12-30 21:37 UTC+7, merge 6e8bafa; guard approval APPROVED; eng branch rebased to 1c73739
+2026-12-30T21:45:47+0700	BRIEF	eng-lead	eng-builder	sent	status:0	1c737391a0bd	/workspace/projects/sui-indexer-core/.engineering/work/monitoring-dashboard/briefs/03-BUILD.md	BUILD
+2026-12-30T22:01:30+0700	BUILD	eng-builder	eng-lead	ISSUES	status:0	383e640ac08812c3116d0d1dcc746adbfe87e092		checks PASS (builder-reported), scope PASS; byte layer not attached without tower+tonic, needs Architect ruling per plan Risks
+2026-12-30T22:01:36+0700	BRIEF	eng-lead	eng-architect	sent	-	383e640ac088	/workspace/projects/sui-indexer-core/.engineering/work/monitoring-dashboard/briefs/04-SIMPLIFY.md	SIMPLIFY
+2026-12-31T10:12:53+0700	SIMPLIFY	eng-architect	eng-lead	done	-	9d3c08c56ea4e58f9a7e656131e90161ba8a05ae	/workspace/projects/sui-indexer-core/.engineering/work/monitoring-dashboard/simplify-status.md	D6 ruling: attach byte layer with tonic+tower (plan (g)-(j)); 4 simplify items; architect scope PASS
+2026-12-31T10:12:53+0700	BRIEF	eng-lead	eng-builder	sent	status:0	9d3c08c56ea4	/workspace/projects/sui-indexer-core/.engineering/work/monitoring-dashboard/briefs/05-BUILD.md	BUILD
+2026-12-31T10:25:13+0700	BUILD	eng-builder	eng-lead	PASS	status:0	33bff2898eb1093ea538cfc239f2a535b083c2fd		D6-A attached + simplify-status applied; builder scope PASS on 442f4e1..HEAD; check.sh PASS (builder); one intermittent fault-test failure reported; pushed
+2026-12-31T10:25:13+0700	BRIEF	eng-lead	eng-verifier	sent	status:0	33bff2898eb1	/workspace/projects/sui-indexer-core/.engineering/work/monitoring-dashboard/briefs/06-VERIFY.md	VERIFY
+2026-12-31T10:36:12+0700	VERIFY	eng-verifier		PASS	status:0	33bff2898eb1093ea538cfc239f2a535b083c2fd	/workspace/projects/sui-indexer-core/.engineering/work/monitoring-dashboard/verify-report-status.md	
+2026-12-31T10:36:12+0700	BRIEF	eng-lead	eng-release-ops	sent	-	33bff2898eb1	/workspace/projects/sui-indexer-core/.engineering/work/monitoring-dashboard/briefs/07-PR.md	PR
+2026-12-31T10:49:50+0700	PR	eng-release-ops	eng-lead	ISSUES	-	33bff2898eb1093ea538cfc239f2a535b083c2fd		PR #20 opened; eng-checks run 52895236407 failed only on rounds: run log not committed at HEAD; code checks PASS. Fix: docs-only commit of this run.log
+2026-12-31T11:01:45+0700	ROUND			check	proto:1	3a82f48bed17	ref=L6	

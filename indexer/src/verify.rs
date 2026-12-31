@@ -122,7 +122,8 @@ pub async fn run(config: Option<&Path>, lo: u64, hi: u64) -> anyhow::Result<Exit
     let cfg = Config::load(&config.map_or_else(Config::default_path, Path::to_path_buf))?;
     let store = FsStore::open_read_only(&cfg.store_dir)?;
     let registry = prometheus::Registry::new();
-    let (client, _throttle) = live::archive_client(&cfg, IngestionMetrics::new(None, &registry))?;
+    let (client, _throttle, _bytes) =
+        live::archive_client(&cfg, IngestionMetrics::new(None, &registry))?;
     let pipeline = Arc::new(BlobPipeline::new(Arc::new(AtomicU64::new(0))));
 
     let mut counts = Counts::default();

@@ -7,6 +7,11 @@ use clap::Parser;
 use clap::Subcommand;
 use suix::config::Config;
 use suix::coverage;
+use suix::status;
+use suix::status::LastErrorLayer;
+use suix::status::LastErrors;
+use tracing_subscriber::layer::SubscriberExt as _;
+use tracing_subscriber::util::SubscriberInitExt as _;
 
 #[derive(Parser, Debug)]
 #[command(
@@ -55,20 +60,30 @@ enum Cmd {
     },
     /// Find the first checkpoint at or after floor_time (Unit 3).
     Floor,
+    /// Monitoring dashboard on 127.0.0.1 (monitoring-dashboard plan unit server).
+    Dash,
 }
 
 #[tokio::main]
 async fn main() -> ExitCode {
-    tracing_subscriber::fmt()
-        .with_env_filter(
+    // Same filter and stderr format as before, plus the layer that keeps the last WARN/ERROR for
+    // the status file.
+    tracing_subscriber::registry()
+        .with(
             tracing_subscriber::EnvFilter::try_from_default_env()
                 .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
         )
-        .with_writer(std::io::stderr)
+        .with(tracing_subscriber::fmt::layer().with_writer(std::io::stderr))
+        .with(LastErrorLayer::new(LastErrors::global().clone()))
         .init();
 
     let cli = Cli::parse();
-    match run(cli).await {
+    let result = run(cli).await;
+    // An error return writes the exit record.
+    if let (Err(e), Some(status)) = (&result, status::current()) {
+        status.finish(&status::error_reason(e));
+    }
+    match result {
         Ok(code) => code,
         Err(e) => {
             eprintln!("error: {e:#}");
@@ -105,5 +120,9 @@ async fn run(cli: Cli) -> anyhow::Result<ExitCode> {
         Cmd::Read { lo, hi } => suix::read::run(config, lo, hi).await,
         Cmd::VerifyChunk { lo, hi } => suix::verify::run(config, lo, hi).await,
         Cmd::Floor => suix::floor::run(config).await,
+        Cmd::Dash => {
+            eprintln!("suix dash: not built yet (monitoring-dashboard plan unit server)");
+            Ok(ExitCode::from(2))
+        }
     }
 }

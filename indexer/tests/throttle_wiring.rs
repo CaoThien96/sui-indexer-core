@@ -173,7 +173,7 @@ async fn archive_client_starts_from_config_control_path() {
     let dir = tempfile::tempdir().unwrap();
     write_control(&dir.path().join("control.toml"), "max_streams = 3\n");
     let cfg = config(dir.path(), "max_streams_cap = 8\nstart_streams = 4\n");
-    let (_client, throttle) = live::archive_client(&cfg, metrics()).unwrap();
+    let (_client, throttle, _bytes) = live::archive_client(&cfg, metrics()).unwrap();
     assert!(wait_until(Duration::from_secs(2), || throttle.limit() == 3).await);
 }
 

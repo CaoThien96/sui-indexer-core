@@ -58,6 +58,10 @@ use crate::chunks::Next;
 use crate::config::Config;
 use crate::coverage::CHUNK_PREFIX;
 use crate::live;
+use crate::status;
+use crate::status::ChunkStatus;
+use crate::status::Role;
+use crate::status::Status;
 use crate::store::FsConnection;
 use crate::store::FsStore;
 
@@ -73,19 +77,25 @@ pub async fn run(config: Option<&Path>) -> anyhow::Result<ExitCode> {
     let state = store
         .read_state()?
         .context("no _suix/state.json: run suix live first (it records L0)")?;
+    // Not in any chunk's Service: a failing status write never stops backfill (main writes the exit
+    // record on an error return).
+    let status = status::install(Status::new(&cfg.store_dir, Role::Backfill));
+    let _writer = status.spawn(status::WRITE_EVERY);
     let floor = crate::floor::resolve(&cfg, Some(&store)).await?;
     let plan = chunks::plan(state.l0, floor);
+    status.set_backfill(floor, plan.len());
     info!(
         l0 = state.l0,
         floor,
         chunks = plan.len(),
         "suix backfill starting"
     );
-    let (archive, _throttle) = live::archive_client(
+    let (archive, throttle, bytes) = live::archive_client(
         &cfg,
         IngestionMetrics::new(None, &prometheus::Registry::new()),
     )?;
-    run_chunks(
+    status.set_archive(throttle, bytes);
+    let outcome = run_chunks(
         &cfg,
         &store,
         state.l0,
@@ -94,6 +104,11 @@ pub async fn run(config: Option<&Path>) -> anyhow::Result<ExitCode> {
         &DiskCheck::statvfs(),
     )
     .await?;
+    status.finish(&match outcome {
+        Outcome::Complete => "complete".to_string(),
+        Outcome::Stopped => "stopped".to_string(),
+        Outcome::Cap(stop) => format!("cap reached: {stop}"),
+    });
     Ok(ExitCode::SUCCESS)
 }
 
@@ -137,6 +152,9 @@ pub async fn run_chunks(
             .collect();
         let wms = chunks::chunk_watermarks(store)?;
         let Some(next) = chunks::next_chunk(plan, &finished, &wms) else {
+            if let Some(status) = status::current() {
+                status.set_chunk(None);
+            }
             info!("backfill complete");
             return Ok(Outcome::Complete);
         };
@@ -155,6 +173,13 @@ pub async fn run_chunks(
             }
         }
         first = false;
+        if let Some(status) = status::current() {
+            status.set_chunk(Some(ChunkStatus {
+                lo: next.chunk.lo,
+                hi: next.chunk.hi,
+                resume_from: next.resume_from,
+            }));
+        }
         match run_chunk(cfg, store, archive, next, disk).await? {
             ChunkEnd::Finished => {}
             ChunkEnd::Signal => return Ok(Outcome::Stopped),
