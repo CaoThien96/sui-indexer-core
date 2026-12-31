@@ -140,7 +140,7 @@ async fn writer_keeps_a_fresh_v1_status_file() {
     temp_store(dir.path());
     let path = status::status_path(dir.path(), Role::Live);
     let st = Status::new(dir.path(), Role::Live);
-    st.set_archive(Throttle::new(8, 4));
+    st.set_archive(Throttle::new(8, 4), Arc::new(AtomicU64::new(0)));
     let writer = st.spawn(status::WRITE_EVERY);
 
     tokio::time::sleep(Duration::from_millis(1200)).await;
@@ -421,4 +421,27 @@ fn byte_count_layer_adds_the_response_body_bytes() {
         70_003,
         "bytes_total is per process"
     );
+}
+
+// ---------- (j) archive bytes in the status ----------
+
+/// set_archive(throttle, bytes) reports the byte counter as archive.bytes_total, in snapshot() and
+/// in the written file.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn set_archive_reports_the_byte_counter_as_bytes_total() {
+    let dir = tempfile::tempdir().unwrap();
+    temp_store(dir.path());
+    let path = status::status_path(dir.path(), Role::Live);
+    let st = Status::new(dir.path(), Role::Live);
+    st.set_archive(Throttle::new(8, 4), Arc::new(AtomicU64::new(1234)));
+    let archive = st.snapshot().archive.expect("archive section");
+    assert_eq!(archive.bytes_total, 1234);
+
+    let writer = st.spawn(status::WRITE_EVERY);
+    tokio::time::sleep(Duration::from_millis(1200)).await;
+    writer.abort();
+    let written = read_status(&path)
+        .archive
+        .expect("archive section in the file");
+    assert_eq!(written.bytes_total, 1234);
 }

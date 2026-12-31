@@ -90,11 +90,11 @@ pub async fn run(config: Option<&Path>) -> anyhow::Result<ExitCode> {
         chunks = plan.len(),
         "suix backfill starting"
     );
-    let (archive, throttle) = live::archive_client(
+    let (archive, throttle, bytes) = live::archive_client(
         &cfg,
         IngestionMetrics::new(None, &prometheus::Registry::new()),
     )?;
-    status.set_archive(throttle);
+    status.set_archive(throttle, bytes);
     let outcome = run_chunks(
         &cfg,
         &store,

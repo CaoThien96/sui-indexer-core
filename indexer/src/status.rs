@@ -7,10 +7,7 @@
 //! one WARN per minute and is retried the next second.
 //!
 //! [`ByteCount`] counts archive response body bytes the way the framework's own byte-count layer
-//! does (ingestion/byte_count.rs). It is not attached to the archive client yet: `sui_rpc::Client::
-//! request_layer` needs the request body reboxed into `tonic::body::Body` through a `tower` layer,
-//! and tonic and tower are not direct dependencies of this crate. Until that is ruled on,
-//! `bytes_total` is null and the dashboard shows the fetch_ok_total rate (spec D6 runner-up).
+//! does (ingestion/byte_count.rs).
 
 use std::fmt::Write as _;
 use std::path::Path;
@@ -136,8 +133,8 @@ pub struct ArchiveStatus {
     pub fetch_ok_total: u64,
     pub fetch_429_total: u64,
     pub fetch_err_total: u64,
-    /// Archive response body bytes; null while [`ByteCount`] is not attached (module docs).
-    pub bytes_total: Option<u64>,
+    /// Archive response body bytes ([`ByteCount`]).
+    pub bytes_total: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -182,7 +179,7 @@ struct Inner {
 
 #[derive(Default)]
 struct Parts {
-    throttle: Option<Arc<Throttle>>,
+    throttle: Option<(Arc<Throttle>, Arc<AtomicU64>)>,
     live_bytes: Option<Arc<AtomicU64>>,
     backfill: Option<BackfillStatus>,
     exit: Option<Exit>,
@@ -211,23 +208,19 @@ impl Status {
     /// Status of `role` for the store at `store_dir`, keeping the process-wide last error
     /// ([`LastErrors::global`]).
     pub fn new(store_dir: &Path, role: Role) -> Self {
-        Self::with_errors(store_dir, role, LastErrors::global().clone())
-    }
-
-    pub fn with_errors(store_dir: &Path, role: Role, errors: LastErrors) -> Self {
         Self(Arc::new(Inner {
             path: status_path(store_dir, role),
             role,
             pid: std::process::id(),
             started_at_ms: now_ms(),
-            errors,
+            errors: LastErrors::global().clone(),
             write: Mutex::new(()),
             parts: Mutex::new(Parts::default()),
         }))
     }
 
-    pub fn set_archive(&self, throttle: Arc<Throttle>) {
-        self.parts().throttle = Some(throttle);
+    pub fn set_archive(&self, throttle: Arc<Throttle>, bytes: Arc<AtomicU64>) {
+        self.parts().throttle = Some((throttle, bytes));
     }
 
     pub fn set_live_bytes(&self, live_bytes: Arc<AtomicU64>) {
@@ -235,12 +228,10 @@ impl Status {
     }
 
     pub fn set_backfill(&self, floor: u64, plan_chunks: usize) {
-        let mut parts = self.parts();
-        let chunk = parts.backfill.as_ref().and_then(|b| b.chunk);
-        parts.backfill = Some(BackfillStatus {
+        self.parts().backfill = Some(BackfillStatus {
             floor,
             plan_chunks,
-            chunk,
+            chunk: None,
         });
     }
 
@@ -262,7 +253,7 @@ impl Status {
     pub fn snapshot(&self) -> StatusV1 {
         let parts = self.parts();
         let (archive, control_applied) = match &parts.throttle {
-            Some(t) => {
+            Some((t, bytes)) => {
                 let c = t.counters();
                 (
                     Some(ArchiveStatus {
@@ -276,7 +267,7 @@ impl Status {
                         fetch_ok_total: c.fetch_ok_total,
                         fetch_429_total: c.fetch_429_total,
                         fetch_err_total: c.fetch_err_total,
-                        bytes_total: None,
+                        bytes_total: bytes.load(Ordering::Relaxed),
                     }),
                     t.last_control()
                         .map(|(max_streams, paused)| ControlApplied {

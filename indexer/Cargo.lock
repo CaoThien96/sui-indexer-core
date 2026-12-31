@@ -5614,6 +5614,8 @@ dependencies = [
  "tempfile",
  "tokio",
  "toml 0.7.4",
+ "tonic",
+ "tower 0.5.3",
  "tracing",
  "tracing-subscriber",
  "zstd 0.13.2",

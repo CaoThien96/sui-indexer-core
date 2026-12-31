@@ -70,22 +70,32 @@ pub fn ingestion_config(cfg: &Config) -> IngestionConfig {
 
 /// The archive client for live, backfill and verify-chunk: `sui_rpc::Client` on archive_url behind
 /// a [`Throttle`] (max_streams_cap, start_streams) that follows control.toml at control_path.
-/// Call once per process: every clone of the client shares the one stream budget.
+/// Call once per process: every clone of the client shares the one stream budget. Also returns
+/// the archive response body byte counter ([`status::ByteCount`] on the client).
 pub fn archive_client(
     cfg: &Config,
     metrics: Arc<IngestionMetrics>,
-) -> anyhow::Result<(IngestionClient, Arc<Throttle>)> {
+) -> anyhow::Result<(IngestionClient, Arc<Throttle>, Arc<AtomicU64>)> {
+    let bytes = Arc::new(AtomicU64::new(0));
     let inner = sui_rpc::Client::new(cfg.archive_url.as_str())
         .context("archive_url")?
-        .with_max_decoding_message_size(MAX_GRPC_MESSAGE_BYTES);
+        .with_max_decoding_message_size(MAX_GRPC_MESSAGE_BYTES)
+        .request_layer(
+            tower::ServiceBuilder::new()
+                .layer(sui_http::middleware::callback::CallbackLayer::new(
+                    crate::status::ByteCount::new(bytes.clone()),
+                ))
+                .map_request(|r: sui_http::http::Request<_>| r.map(tonic::body::Body::new)),
+        );
     let control = control::watch(cfg.control_path.clone(), control::POLL_INTERVAL);
-    Ok(throttled_client(
+    let (client, throttle) = throttled_client(
         inner,
         cfg.max_streams_cap,
         cfg.start_streams,
         control,
         metrics,
-    ))
+    );
+    Ok((client, throttle, bytes))
 }
 
 /// `inner` behind a new [`Throttle`] that follows `control`, as a framework client. With
@@ -138,8 +148,8 @@ pub async fn run(cfg: &Config) -> anyhow::Result<()> {
 
     let ingestion_config = ingestion_config(cfg);
     let registry = prometheus::Registry::new();
-    let (archive, throttle) = archive_client(cfg, IngestionMetrics::new(None, &registry))?;
-    status.set_archive(throttle);
+    let (archive, throttle, bytes) = archive_client(cfg, IngestionMetrics::new(None, &registry))?;
+    status.set_archive(throttle, bytes);
     let streaming: ArcStreamingClient = Arc::new(GrpcStreamingClient::new(
         cfg.fullnode_url.parse().context("fullnode_url")?,
         ingestion_config.streaming_connection_timeout(),
@@ -179,7 +189,6 @@ pub async fn run_with(
     disk: DiskCheck,
 ) -> anyhow::Result<LiveEnd> {
     let bytes = Arc::new(AtomicU64::new(live_bytes_at_start(&store, l0)?));
-    // The process status (installed by [`run`]) reports live's byte counter.
     if let Some(status) = status::current() {
         status.set_live_bytes(bytes.clone());
     }

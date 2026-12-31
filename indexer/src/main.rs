@@ -79,12 +79,9 @@ async fn main() -> ExitCode {
 
     let cli = Cli::parse();
     let result = run(cli).await;
-    // Every return writes the exit record (no-op when live/backfill already wrote theirs).
-    if let Some(status) = status::current() {
-        status.finish(&match &result {
-            Ok(_) => "stopped".to_string(),
-            Err(e) => status::error_reason(e),
-        });
+    // An error return writes the exit record.
+    if let (Err(e), Some(status)) = (&result, status::current()) {
+        status.finish(&status::error_reason(e));
     }
     match result {
         Ok(code) => code,
