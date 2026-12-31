@@ -99,11 +99,7 @@ fn resolve(path: &Path) -> Result<PathBuf, WriteError> {
             }
             Ok(_) => return Ok(cur),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(cur),
-            Err(e) => {
-                return Err(WriteError::Write(
-                    anyhow::Error::new(e).context(format!("stat {}", cur.display())),
-                ));
-            }
+            Err(e) => return io(Err(e), "stat", &cur),
         }
     }
     Err(WriteError::Write(anyhow::anyhow!(
@@ -117,9 +113,7 @@ fn read_bytes(path: &Path) -> Result<Vec<u8>, WriteError> {
     match std::fs::read(path) {
         Ok(b) => Ok(b),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
-        Err(e) => Err(WriteError::Write(
-            anyhow::Error::new(e).context(format!("read control {}", path.display())),
-        )),
+        Err(e) => io(Err(e), "read control", path),
     }
 }
 
