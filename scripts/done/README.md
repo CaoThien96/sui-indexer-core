@@ -20,6 +20,7 @@ writes verify-report.md from that folder.
 | 04-chunk-compare.sh | R2, R3: verify-chunk on a 10,000-checkpoint chunk | release | ~45-90 min (makes the chunk first; the compare alone took 26 min on a Linux box) | no |
 | 05-offline-read.sh | R3, R4: suix read over >= 10,000 checkpoints with the network off | release | ~2-5 min | yes (network cut) |
 | 06-cap.sh | R7: Unit 5 cap check (plan.md:73) in phases P0-P5 + Z, caps per phase | release | ~65-80 min | no |
+| 07-dash.sh | monitoring-dashboard R1-R10 (`suix dash`; its own spec and evidence folder, section below) | release | ~25 min (~18 min with `SMOKE=1`) | no |
 
 Times are estimates (archive speed and the live rate of about 4 checkpoints/s decide them). The public
 archive answers real 429s when backfill runs at 8 streams; the throttle then drops to 1 stream and
@@ -116,6 +117,28 @@ or `DRY_RUN=1` (and the Linux auto fallback to dry); 04 `ALLOW_SHORT_CHUNK=1` wi
   they change only size and time; every check stays the same.
 - All: `FLOOR_TIME` (trial runs: a recent floor keeps backfill chunks small), `SUIX_WORK`,
   `EVIDENCE_ROOT`, `SUIX_BASE_CONFIG`.
+
+## 07-dash.sh (monitoring dashboard)
+Done means R1-R10 of `.engineering/work/monitoring-dashboard/spec.md` (plan.md unit 5). Evidence goes to
+`.engineering/evidence/monitoring-dashboard/07-dash/` (gitignored). It starts `suix live`, `suix backfill`
+and `suix dash --listen $DASH_LISTEN` itself and prints one PASS/FAIL line per requirement (sub-results in
+`subchecks.txt`, R2 rounds in `r2-rounds.tsv`). The script header lists every check.
+```
+scripts/done/07-dash.sh                       # your store (SUIX_CONFIG, default config/suix.toml); stop your live/backfill first
+SCRATCH=1 scripts/done/07-dash.sh             # a fresh store under SUIX_WORK instead
+SCRATCH=1 SMOKE=1 DASH_LISTEN=127.0.0.1:18790 scripts/done/07-dash.sh   # trial on the Linux box
+```
+- `DASH_LISTEN` (default `127.0.0.1:8790`): if anything already listens on that port, the run prints FAIL
+  naming the port and exits 1 before starting anything. It never picks another port.
+- R10 other host: the run prints `curl -m 5 http://<this-mac-ip>:<port>/; echo curl_exit=$?`. Run it on a
+  second device while the script runs, save the output, and pass the file as `R10_REMOTE_OUT=<file>` (the
+  script waits `R10_REMOTE_WAIT_SECS=600` for it). Without it the run FAILs, except with `SMOKE=1`.
+- By hand: the R1 screenshot and the browser journey in
+  `.cursor/skills/verify-sui-indexer-core/features/dashboard.md`.
+- Knobs: `DASH_OPEN_SECS=600 R1_CHANGES=20 R2_ROUNDS=10 R3_ROUNDS=5`. A smaller value, or `SMOKE=1` (which sets
+  `DASH_OPEN_SECS=120` by default), ends the run SMOKE (exit 3). Other knobs: `LAG_FIRE_SECS=70 LAG_CLEAR_MAX_SECS=900
+  R8_GAP_SECS=30 WARMUP_SECS=30`; with `SCRATCH=1`, also `SCRATCH_STORE_MAX_BYTES=6000000000
+  SCRATCH_BACKFILL_MAX_BYTES=4000000000`, plus `FLOOR_TIME`.
 
 ## Cleanup
 The scratch stores stay in `SUIX_WORK` so you can inspect them. Remove them when done:
