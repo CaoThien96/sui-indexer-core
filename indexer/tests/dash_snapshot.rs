@@ -17,6 +17,7 @@ use suix::dash::alerts;
 use suix::dash::alerts::AlertThresholds;
 use suix::dash::history::Delta429;
 use suix::dash::history::History;
+use suix::dash::history::HistoryRecord;
 use suix::dash::history::Instance;
 use suix::dash::snapshot::ArchivePanel;
 use suix::dash::snapshot::BackfillProgress;
@@ -457,7 +458,21 @@ fn e_429_deltas_follow_the_instance_rule_and_the_24_h_window() {
     assert_eq!(d.observe(t0, a, 0), 0);
     assert_eq!(d.observe(t0 + 1_000, a, 2), 2);
     assert_eq!(d.observe(t0 + 2_000, a, 5), 3);
-    assert_eq!(d.window_sum(t0 + 2_000), 5);
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = History::open(dir.path(), t0).unwrap();
+    let record = |at_ms: u64, delta_429: u64| HistoryRecord {
+        sampled_at_ms: at_ms,
+        lag_s: None,
+        store_bytes: 0,
+        free_bytes: 0,
+        download_bps: None,
+        streams: None,
+        delta_429,
+    };
+    h.append_record(&record(t0, 0)).unwrap();
+    h.append_record(&record(t0 + 1_000, 2)).unwrap();
+    h.append_record(&record(t0 + 2_000, 3)).unwrap();
+    assert_eq!(h.count_429(t0 + 2_000), 5);
 
     // New pid: the full value counts.
     let b = Instance {
@@ -465,13 +480,14 @@ fn e_429_deltas_follow_the_instance_rule_and_the_24_h_window() {
         started_at_ms: t0 + 3_000,
     };
     assert_eq!(d.observe(t0 + 3_000, b, 1), 1);
-    assert_eq!(d.window_sum(t0 + 3_000), 6);
+    h.append_record(&record(t0 + 3_000, 1)).unwrap();
+    assert_eq!(h.count_429(t0 + 3_000), 6);
 
     // Samples older than 24 h leave the window: the first three samples (sum 5).
     let later = t0 + 2_000 + 24 * HOUR_MS + 1;
-    assert_eq!(d.window_sum(later), 1);
+    assert_eq!(h.count_429(later), 1);
     // Exactly 24 h old is still in the window: only the sample at t0 + 3 s (delta 1).
-    assert_eq!(d.window_sum(t0 + 3_000 + 24 * HOUR_MS), 1);
+    assert_eq!(h.count_429(t0 + 3_000 + 24 * HOUR_MS), 1);
 }
 
 #[test]

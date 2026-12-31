@@ -1,8 +1,8 @@
 //! Dashboard data model: the 1 s sample (monitoring-dashboard plan unit snapshot). One [`Sample`]
 //! per second, built from the store's files with suix's own code (the functions `suix coverage`
 //! and the disk cap use), the per-process status files, statvfs and the last full node tip.
-//! No HTTP here. chunks.tsv and the chunk watermarks are cached by mtime and size; store_bytes is
-//! cap::tracked while the live status is fresh, else cap::recount at most once per 60 s.
+//! No HTTP here. chunks.tsv is cached by mtime and size; watermark files are read every tick;
+//! store_bytes is cap::tracked while the live status is fresh, else cap::recount at most once per 60 s.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -334,7 +334,6 @@ fn stamp(path: &Path) -> Option<(SystemTime, u64)> {
 struct ChunkCache {
     tsv_stamp: Option<Option<(SystemTime, u64)>>,
     finished: Vec<chunks::Finished>,
-    wm_stamp: Option<Vec<(String, Vec<u8>)>>,
     watermarks: BTreeMap<u64, Option<u64>>,
 }
 
@@ -436,8 +435,6 @@ impl Sampler {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => vec![],
             Err(e) => return Err(e.into()),
         };
-        // Cache key: every watermark file's name, mtime and size (a commit rewrites one file in
-        // place or by rename; either way that file's stamp changes).
         // Cache key: every watermark file's name and bytes. mtime and size are not enough: on
         // this box's ext4 a rewrite within the timestamp granularity kept both the mtime and the
         // size (and inodes are reused after a rename). Watermark files are ~160 bytes each.
@@ -451,28 +448,25 @@ impl Sampler {
             })
             .collect();
         wm.sort();
-        if self.chunks.wm_stamp.as_ref() != Some(&wm) {
-            let mut map = BTreeMap::new();
-            for (name, bytes) in &wm {
-                let Some(key) = name.strip_suffix(".json") else {
-                    continue;
-                };
-                let Some(lo) = key
-                    .strip_prefix(CHUNK_PREFIX)
-                    .and_then(|s| s.parse::<u64>().ok())
-                else {
-                    continue;
-                };
-                map.insert(
-                    lo,
-                    serde_json::from_slice::<crate::store::WatermarkFile>(bytes)
-                        .ok()
-                        .and_then(|w| w.checkpoint_hi_inclusive),
-                );
-            }
-            self.chunks.watermarks = map;
-            self.chunks.wm_stamp = Some(wm);
+        let mut map = BTreeMap::new();
+        for (name, bytes) in &wm {
+            let Some(key) = name.strip_suffix(".json") else {
+                continue;
+            };
+            let Some(lo) = key
+                .strip_prefix(CHUNK_PREFIX)
+                .and_then(|s| s.parse::<u64>().ok())
+            else {
+                continue;
+            };
+            map.insert(
+                lo,
+                serde_json::from_slice::<crate::store::WatermarkFile>(bytes)
+                    .ok()
+                    .and_then(|w| w.checkpoint_hi_inclusive),
+            );
         }
+        self.chunks.watermarks = map;
         Ok(())
     }
 
@@ -596,17 +590,13 @@ impl Sampler {
         let (progress, plan_chunks) = match (l0, floor) {
             (Some(l0), Some(floor)) if l0 > floor => {
                 let t_hi = l0 - 1;
-                let plan = chunks::plan(l0, floor);
                 let mut covered = vec![];
                 for (&lo, &wm) in &self.chunks.watermarks {
                     let Some(wm) = wm else {
                         continue;
                     };
                     // The chunk ends where the plan ends it.
-                    let chunk_hi = plan.iter().find(|c| c.lo == lo).map_or_else(
-                        || (lo + (t_hi - lo.min(t_hi)) % CHUNK_SIZE).min(t_hi),
-                        |c| c.hi,
-                    );
+                    let chunk_hi = chunk_hi(lo, t_hi);
                     let hi = wm.min(chunk_hi).min(t_hi);
                     let lo_c = lo.max(floor);
                     if hi >= lo_c && lo <= t_hi {
@@ -624,7 +614,7 @@ impl Sampler {
                         d,
                         ratio: n as f64 / d as f64,
                     },
-                    Some(plan.len()),
+                    Some((l0 - floor).div_ceil(CHUNK_SIZE) as usize),
                 )
             }
             _ => (BackfillProgress::NotStarted, None),
@@ -634,7 +624,6 @@ impl Sampler {
             &self.chunks.watermarks,
             &finished,
             l0,
-            floor,
         );
 
         // Archive.
@@ -747,6 +736,11 @@ impl Sampler {
     }
 }
 
+/// Where the chunk starting at `lo` ends: the plan's hi for that chunk, by formula.
+fn chunk_hi(lo: u64, t_hi: u64) -> u64 {
+    (lo + (t_hi - lo.min(t_hi)) % CHUNK_SIZE).min(t_hi)
+}
+
 /// Current chunk: from the backfill status, else the highest-lo chunk with a watermark and no
 /// chunks.tsv row.
 fn current_chunk(
@@ -754,19 +748,9 @@ fn current_chunk(
     watermarks: &BTreeMap<u64, Option<u64>>,
     finished: &BTreeMap<u64, (u64, u64)>,
     l0: Option<u64>,
-    floor: Option<u64>,
 ) -> Option<CurrentChunk> {
     let l0 = l0?;
-    let plan = floor.map(|f| chunks::plan(l0, f)).unwrap_or_default();
-    let bounds = |lo: u64| {
-        plan.iter().find(|c| c.lo == lo).map_or_else(
-            || {
-                let t_hi = l0.saturating_sub(1);
-                (lo + (t_hi - lo.min(t_hi)) % CHUNK_SIZE).min(t_hi)
-            },
-            |c| c.hi,
-        )
-    };
+    let t_hi = l0.saturating_sub(1);
     if let Some(chunk) = backfill
         .and_then(|s| s.backfill.as_ref())
         .and_then(|b| b.chunk)
@@ -784,7 +768,7 @@ fn current_chunk(
         .copied()
         .filter(|lo| !finished.contains_key(lo))
         .max()?;
-    let hi = bounds(lo);
+    let hi = chunk_hi(lo, t_hi);
     let wm = watermarks.get(&lo).copied().flatten();
     Some(CurrentChunk {
         lo,

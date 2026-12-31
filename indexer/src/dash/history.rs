@@ -32,25 +32,17 @@ pub struct Instance {
     pub started_at_ms: u64,
 }
 
-/// One stored delta.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Delta {
-    at_ms: u64,
-    value: u64,
-}
-
 /// Per-sample deltas of one monotonic counter of one role (spec "429 window"): same instance and
 /// value >= previous = value - previous; a new instance (or a counter that went down) = the full
 /// value. The first observation of an instance counts its full value.
 #[derive(Debug, Default, Clone)]
 pub struct Delta429 {
     last: Option<(Instance, u64)>,
-    deltas: Vec<Delta>,
 }
 
 impl Delta429 {
     /// Records the counter `value` of `instance` seen at `at_ms` and returns this sample's delta.
-    pub fn observe(&mut self, at_ms: u64, instance: Instance, value: u64) -> u64 {
+    pub fn observe(&mut self, _at_ms: u64, instance: Instance, value: u64) -> u64 {
         let delta = match self.last {
             Some((prev, prev_value)) if prev == instance && value >= prev_value => {
                 value - prev_value
@@ -58,10 +50,6 @@ impl Delta429 {
             _ => value,
         };
         self.last = Some((instance, value));
-        self.deltas.push(Delta {
-            at_ms,
-            value: delta,
-        });
         delta
     }
 
@@ -73,20 +61,6 @@ impl Delta429 {
     /// Restores the last observation without adding a delta (after a reload).
     pub fn restore_last(&mut self, instance: Instance, value: u64) {
         self.last = Some((instance, value));
-    }
-
-    /// Adds a stored delta (after a reload).
-    pub fn push_stored(&mut self, at_ms: u64, value: u64) {
-        self.deltas.push(Delta { at_ms, value });
-    }
-
-    /// Sum of the deltas with sampled_at in (now - 24 h, now].
-    pub fn window_sum(&self, now_ms: u64) -> u64 {
-        self.deltas
-            .iter()
-            .filter(|d| d.at_ms <= now_ms && now_ms - d.at_ms <= WINDOW_MS)
-            .map(|d| d.value)
-            .sum()
     }
 }
 
@@ -180,8 +154,6 @@ pub struct History {
     records: Vec<HistoryRecord>,
     live: Delta429,
     backfill: Delta429,
-    /// Per-sample 429 deltas summed over roles, for the 24 h count.
-    deltas: Vec<(u64, u64)>,
 }
 
 impl History {
@@ -194,7 +166,6 @@ impl History {
             records: vec![],
             live: Delta429::default(),
             backfill: Delta429::default(),
-            deltas: vec![],
         };
         let mut segments: Vec<(u64, PathBuf)> = vec![];
         for entry in std::fs::read_dir(dir).with_context(|| format!("read {}", dir.display()))? {
@@ -242,9 +213,6 @@ impl History {
                     m.total,
                 );
             }
-            history
-                .deltas
-                .push((line.record.sampled_at_ms, line.record.delta_429));
             history.records.push(line.record);
         }
         history.prune(now_ms);
@@ -259,7 +227,6 @@ impl History {
             backfill_429: None,
         })?;
         self.records.push(record.clone());
-        self.deltas.push((record.sampled_at_ms, record.delta_429));
         Ok(())
     }
 
@@ -307,7 +274,6 @@ impl History {
             live_429: marks[0],
             backfill_429: marks[1],
         })?;
-        self.deltas.push((record.sampled_at_ms, record.delta_429));
         self.records.push(record);
         Ok(())
     }
@@ -327,10 +293,10 @@ impl History {
 
     /// 429 count in the trailing 24 h ending at `now_ms`.
     pub fn count_429(&self, now_ms: u64) -> u64 {
-        self.deltas
+        self.records
             .iter()
-            .filter(|&&(at, _)| at <= now_ms && now_ms - at <= WINDOW_MS)
-            .map(|&(_, d)| d)
+            .filter(|r| r.sampled_at_ms <= now_ms && now_ms - r.sampled_at_ms <= WINDOW_MS)
+            .map(|r| r.delta_429)
             .sum()
     }
 
@@ -348,8 +314,6 @@ impl History {
         }
         self.records
             .retain(|r| r.sampled_at_ms > now_ms || now_ms - r.sampled_at_ms <= WINDOW_MS);
-        self.deltas
-            .retain(|&(at, _)| at > now_ms || now_ms - at <= WINDOW_MS);
     }
 
     /// 60 s buckets of the last 24 h ending at `now_ms`; nothing older than now - 24 h.
