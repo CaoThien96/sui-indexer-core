@@ -103,7 +103,9 @@
     setText('live-tip', num(s.live.tip));
     setText('live-hi', num(s.live.live_hi));
     setText('live-lag-s', s.live.lag_s == null ? 'no live data' : s.live.lag_s.toFixed(1));
-    setText('live-lag-cp', num(s.live.lag_cp));
+    setText('live-lag-cp', s.live.lag_cp != null && s.live.lag_cp <= 0 ?
+      'at tip (' + num(s.live.lag_cp) + ', tip ' + Math.round((s.sampled_at_ms - s.live.tip_at_ms) / 1000) + ' s old)' :
+      num(s.live.lag_cp));
     setText('live-fullnode-error', s.live.fullnode_error ? 'full node: ' + s.live.fullnode_error : '');
 
     pill('backfill-state', stateLabel(bp), stateCls(bp));
