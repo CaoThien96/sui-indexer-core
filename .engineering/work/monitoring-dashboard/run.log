@@ -21,3 +21,4 @@ ts	node	from	to	status	round	sha	artifact	note
 2026-12-31T10:36:12+0700	VERIFY	eng-verifier		PASS	status:0	33bff2898eb1093ea538cfc239f2a535b083c2fd	/workspace/projects/sui-indexer-core/.engineering/work/monitoring-dashboard/verify-report-status.md	
 2026-12-31T10:36:12+0700	BRIEF	eng-lead	eng-release-ops	sent	-	33bff2898eb1	/workspace/projects/sui-indexer-core/.engineering/work/monitoring-dashboard/briefs/07-PR.md	PR
 2026-12-31T10:49:50+0700	PR	eng-release-ops	eng-lead	ISSUES	-	33bff2898eb1093ea538cfc239f2a535b083c2fd		PR #20 opened; eng-checks run 52895236407 failed only on rounds: run log not committed at HEAD; code checks PASS. Fix: docs-only commit of this run.log
+2026-12-31T11:01:45+0700	ROUND			check	proto:1	3a82f48bed17	ref=L6	
