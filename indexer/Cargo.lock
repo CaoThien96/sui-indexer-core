@@ -5599,6 +5599,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "async-trait",
+ "axum",
  "clap",
  "libc",
  "object_store",
@@ -5613,6 +5614,7 @@ dependencies = [
  "sui-types",
  "tempfile",
  "tokio",
+ "tokio-stream",
  "toml 0.7.4",
  "toml_edit",
  "tonic",

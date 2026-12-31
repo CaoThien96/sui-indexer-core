@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="suix-dash-token" content="__SUIX_DASH_TOKEN__">
+<title>suix monitoring</title>
+<link rel="icon" href="data:,">
+<style>
+  :root {
+    --bg: #0f141b;
+    --card: #171e28;
+    --card2: #1d2633;
+    --line: #2a3545;
+    --text: #e6edf5;
+    --muted: #93a1b3;
+    --ok: #3ecf8e;
+    --okbg: #12301f;
+    --warn: #f5b942;
+    --warnbg: #3a2c0d;
+    --bad: #ff6b6b;
+    --badbg: #3b1719;
+    --blue: #5aa9ff;
+    --violet: #b28dff;
+    --missing: #3a4556;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; background: var(--bg); color: var(--text); }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    font-size: 15px; line-height: 1.45;
+    overflow-x: hidden;
+  }
+  header.top {
+    display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: baseline; justify-content: space-between;
+    padding: 14px 16px 6px;
+  }
+  header.top h1 { font-size: 20px; margin: 0; }
+  header.top .meta { color: var(--muted); font-size: 13px; }
+  main { padding: 8px 12px 28px; max-width: 1440px; margin: 0 auto; }
+  h2 { font-size: 14px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); margin: 18px 4px 8px; }
+  .card {
+    background: var(--card); border: 1px solid var(--line); border-radius: 12px;
+    padding: 14px; min-width: 0;
+  }
+  .card h3 { margin: 0 0 10px; font-size: 16px; display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .card h3 .sub { font-size: 12px; color: var(--muted); font-weight: 500; }
+  .grid { display: grid; grid-template-columns: 1fr; gap: 12px; }
+  .kv { display: grid; grid-template-columns: minmax(8em, 2fr) minmax(0, 3fr); gap: 6px 12px; align-items: baseline; }
+  .kv dt { color: var(--muted); min-width: 0; overflow-wrap: anywhere; }
+  .kv dt code, code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .92em; color: #c9d6e6; }
+  .kv dd { margin: 0; font-variant-numeric: tabular-nums; font-weight: 600; text-align: right; overflow-wrap: anywhere; }
+  .big { font-size: 26px; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1.15; }
+  .tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 10px; }
+  .tile { background: var(--card2); border-radius: 10px; padding: 10px; min-width: 0; }
+  .tile .k { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+  .tile .k code { font-size: 12px; }
+  .pill { display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: 12px; font-weight: 700; white-space: nowrap; }
+  .pill.ok { background: var(--okbg); color: var(--ok); border: 1px solid #1f5a3a; }
+  .pill.bad { background: var(--badbg); color: var(--bad); border: 1px solid #6e2a2d; }
+  .pill.warn { background: var(--warnbg); color: var(--warn); border: 1px solid #6b5316; }
+  .pill.off { background: #26303d; color: var(--muted); border: 1px solid var(--line); }
+  .alerts { display: grid; grid-template-columns: 1fr; gap: 10px; }
+  .alert { border-radius: 12px; padding: 12px 14px; border: 1px solid var(--line); background: var(--card); display: grid; gap: 4px; }
+  .alert.firing { border-color: #8a3336; background: linear-gradient(180deg, #2a1517, var(--card)); }
+  .alert .row { display: flex; justify-content: space-between; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .alert .name { font-weight: 700; }
+  .alert .detail { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+  .bar { position: relative; height: 18px; border-radius: 6px; background: var(--missing); overflow: hidden; margin: 6px 0 4px; }
+  .bar .seg { position: absolute; top: 0; bottom: 0; }
+  .seg.stored { background: var(--blue); }
+  .seg.live { background: var(--ok); }
+  .legend { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 12px; color: var(--muted); margin: 2px 0 8px; }
+  .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 5px; vertical-align: -1px; }
+  .axis { display: flex; justify-content: space-between; font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; gap: 8px; }
+  .ranges { list-style: none; margin: 8px 0 0; padding: 0; font-size: 13px; }
+  .ranges li { display: flex; flex-wrap: wrap; gap: 2px 10px; align-items: baseline; padding: 5px 2px; border-bottom: 1px solid var(--line); font-variant-numeric: tabular-nums; }
+  .ranges .tag { flex: 0 0 auto; color: var(--muted); min-width: 128px; }
+  .ranges .tag::before { content: ""; display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 6px; }
+  .ranges .tag.stored::before { background: var(--blue); }
+  .ranges .tag.missing::before { background: var(--missing); border: 1px solid #55627a; }
+  .ranges .rng { white-space: nowrap; font-weight: 600; }
+  .ranges .cnt { margin-left: auto; white-space: nowrap; color: var(--muted); }
+  .meter { position: relative; height: 22px; background: var(--card2); border-radius: 7px; overflow: hidden; margin: 8px 0 4px; border: 1px solid var(--line); }
+  .meter .fill { position: absolute; left: 0; top: 0; bottom: 0; background: linear-gradient(90deg, #3b82d6, var(--warn)); }
+  .meter .thr { position: absolute; top: -2px; bottom: -2px; width: 2px; background: var(--bad); }
+  .meter.free .fill { background: var(--ok); }
+  .note { font-size: 13px; color: var(--muted); margin: 8px 0 0; }
+  .note strong { color: var(--text); }
+  .callout { margin-top: 10px; padding: 10px 12px; border-radius: 10px; background: #14263a; border: 1px solid #24466b; font-size: 13.5px; }
+  .controls { display: grid; gap: 12px; }
+  .ctl { background: var(--card2); border-radius: 10px; padding: 12px; }
+  .ctl .lbl { font-weight: 600; margin-bottom: 8px; display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+  .btns { display: flex; gap: 8px; flex-wrap: wrap; }
+  button, input[type=number] {
+    font: inherit; min-height: 44px; border-radius: 10px; border: 1px solid var(--line);
+    background: #243041; color: var(--text); padding: 8px 16px;
+  }
+  button { cursor: pointer; font-weight: 600; flex: 1 1 120px; }
+  button.primary { background: #2b4a70; border-color: #3a6499; }
+  button:disabled, input:disabled { opacity: .7; }
+  .stepper { display: flex; gap: 8px; align-items: center; }
+  .stepper button { flex: 0 0 48px; padding: 8px 0; font-size: 20px; }
+  .stepper input[type=number] { width: 90px; text-align: center; font-size: 18px; font-weight: 700; }
+  .proc { display: grid; gap: 8px; }
+  .proc .p { background: var(--card2); border-radius: 10px; padding: 10px; }
+  .proc .p .row { display: flex; justify-content: space-between; gap: 8px; align-items: center; }
+  .proc .err { font-size: 13px; color: var(--muted); margin-top: 4px; overflow-wrap: anywhere; }
+  .proc .err code { color: #f0c9c9; }
+  .charts { display: grid; grid-template-columns: 1fr; gap: 12px; }
+  .chart svg { width: 100%; height: auto; display: block; }
+  .chart .cap { font-size: 12px; color: var(--muted); margin-top: 4px; }
+  footer { color: var(--muted); font-size: 12px; padding: 8px 16px 24px; text-align: center; }
+  @media (min-width: 760px) {
+    main { padding: 8px 20px 32px; }
+    .alerts { grid-template-columns: repeat(3, 1fr); }
+    .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .charts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .span2 { grid-column: span 2; }
+  }
+  @media (min-width: 1180px) {
+    .grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .span2 { grid-column: span 2; }
+    .span3 { grid-column: span 3; }
+  }
+  .muted { color: var(--muted); }
+  .err-text { color: var(--bad); font-size: 13px; overflow-wrap: anywhere; }
+</style>
+</head>
+<body>
+<header class="top">
+  <h1>suix monitoring</h1>
+  <div class="meta">Local page on this machine only · sample <span id="sampled-at">—</span> · <span id="conn-state">connecting…</span></div>
+</header>
+
+<main>
+  <h2>Alerts</h2>
+  <section class="alerts" aria-label="Alerts">
+    <div class="alert" id="alert-lag"></div>
+    <div class="alert" id="alert-store"></div>
+    <div class="alert" id="alert-free"></div>
+  </section>
+
+  <h2>Status</h2>
+  <section class="grid">
+    <div class="card">
+      <h3>Live <span class="pill off" id="live-state">—</span></h3>
+      <dl class="kv">
+        <dt>Full node tip</dt><dd id="live-tip">—</dd>
+        <dt><code>live_hi</code></dt><dd id="live-hi">—</dd>
+        <dt>Lag (s)</dt><dd id="live-lag-s">—</dd>
+        <dt>Lag (checkpoints)</dt><dd id="live-lag-cp">—</dd>
+      </dl>
+      <p class="err-text" id="live-fullnode-error"></p>
+    </div>
+
+    <div class="card span2">
+      <h3>Backfill <span class="pill off" id="backfill-state">—</span></h3>
+      <div class="big" id="backfill-progress">—</div>
+      <p class="note" id="backfill-progress-detail"></p>
+      <dl class="kv">
+        <dt>Finished chunks</dt><dd id="backfill-chunks">—</dd>
+        <dt>Current chunk</dt><dd id="backfill-current-chunk">—</dd>
+        <dt>Backfill budget (store vs <code>backfill_max_bytes</code>)</dt><dd id="backfill-budget">—</dd>
+        <dt>Exit</dt><dd id="backfill-exit">—</dd>
+        <dt><code>l0</code></dt><dd id="coverage-l0">—</dd>
+        <dt>Floor</dt><dd id="coverage-floor">—</dd>
+        <dt>Stored checkpoints</dt><dd id="coverage-stored">—</dd>
+      </dl>
+      <ul class="ranges" id="coverage-ranges"></ul>
+      <ul class="ranges" id="coverage-missing"></ul>
+    </div>
+
+    <div class="card">
+      <h3>Storage <span class="sub" id="storage-source">—</span></h3>
+      <div class="meter" id="storage-meter"><div class="fill" style="width:0%"></div></div>
+      <dl class="kv">
+        <dt><code>store_bytes</code></dt><dd id="storage-bytes">—</dd>
+        <dt><code>store_max_bytes</code></dt><dd id="storage-max">—</dd>
+        <dt><code>backfill_max_bytes</code></dt><dd id="storage-backfill-max">—</dd>
+        <dt>Free on the store volume</dt><dd id="storage-free">—</dd>
+      </dl>
+    </div>
+
+    <div class="card">
+      <h3>Processes</h3>
+      <div class="proc">
+        <div class="p"><div class="row"><strong>suix live</strong><span class="pill off" id="proc-live-state">—</span></div><div class="err" id="proc-live-error"></div></div>
+        <div class="p"><div class="row"><strong>suix backfill</strong><span class="pill off" id="proc-backfill-state">—</span></div><div class="err" id="proc-backfill-error"></div></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3>Archive</h3>
+      <dl class="kv">
+        <dt>Live</dt><dd id="archive-live">—</dd>
+        <dt>Backfill</dt><dd id="archive-backfill">—</dd>
+        <dt>429 responses, last 24 h</dt><dd id="archive-429">—</dd>
+        <dt>Download rate (10 s)</dt><dd id="archive-download">—</dd>
+        <dt>Checkpoints fetched / s</dt><dd id="archive-fetch">—</dd>
+      </dl>
+      <p class="note" id="archive-429-note">429s of a running process that happened while the dashboard was down are counted in the first sample after it comes back. 429s of a process that started and exited entirely while the dashboard was down are not counted.</p>
+    </div>
+
+    <div class="card">
+      <h3>Control values <span class="sub"><code>control.toml</code>, re-read by live and backfill every 5 s</span></h3>
+      <dl class="kv">
+        <dt><code>paused</code> (file)</dt><dd id="control-paused">—</dd>
+        <dt><code>max_streams</code> (file)</dt><dd id="control-max-streams">—</dd>
+        <dt>Applied by live</dt><dd id="control-applied-live">—</dd>
+        <dt>Applied by backfill</dt><dd id="control-applied-backfill">—</dd>
+      </dl>
+      <p class="err-text" id="control-parse-error"></p>
+      <div class="controls">
+        <div class="ctl">
+          <div class="lbl">Archive fetches</div>
+          <div class="btns"><button id="btn-pause">Pause</button><button id="btn-resume" class="primary">Resume</button></div>
+          <div class="callout" id="pause-copy">Pause stops archive fetches only (backfill and live gap fill). The live full node stream keeps running, so live_hi can keep advancing while paused.</div>
+        </div>
+        <div class="ctl">
+          <div class="lbl">Max streams</div>
+          <div class="stepper"><input type="number" id="streams-input" min="1" step="1" value="4"><button id="btn-streams-set" class="primary">Set</button></div>
+        </div>
+        <p class="note" id="control-result"></p>
+      </div>
+    </div>
+  </section>
+
+  <h2>History · last 24 h</h2>
+  <section class="charts">
+    <div class="card chart"><h3>Live lag <span class="sub">max <code>lag_s</code> per minute</span></h3><svg id="chart-lag" viewBox="0 0 640 200" role="img" aria-label="lag_s over the last 24 hours"></svg></div>
+    <div class="card chart"><h3>Store size <span class="sub"><code>store_bytes</code></span></h3><svg id="chart-store" viewBox="0 0 640 200" role="img" aria-label="store_bytes over the last 24 hours"></svg></div>
+    <div class="card chart"><h3>Archive download rate and streams <span class="sub">blue: bytes/s · violet: streams</span></h3><svg id="chart-rate" viewBox="0 0 640 200" role="img" aria-label="download rate and streams over the last 24 hours"></svg></div>
+    <div class="card chart"><h3>Archive 429 responses <span class="sub">per hour</span></h3><svg id="chart-429" viewBox="0 0 640 200" role="img" aria-label="archive 429 responses per hour over the last 24 hours"></svg></div>
+  </section>
+</main>
+<footer>suix dash · 127.0.0.1 only</footer>
+<script>
+/*__SUIX_DASH_APP_JS__*/
+</script>
+</body>
+</html>

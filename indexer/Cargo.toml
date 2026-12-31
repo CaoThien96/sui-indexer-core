@@ -20,6 +20,8 @@ sui-types = { git = "https://github.com/MystenLabs/sui", rev = "f396059cfb6f6515
 # Same sui-rpc rev as the sui workspace at that tag.
 sui-rpc = { git = "https://github.com/MystenLabs/sui-rust-sdk.git", rev = "ac210c6e45dd687d25afb56d3c9ce0eead24a15d", features = ["unstable"] }
 anyhow = "1.0.71"
+# suix dash HTTP + SSE (monitoring-dashboard spec D2); in Cargo.lock already.
+axum = { version = "0.8.3", default-features = false, features = ["http1", "json", "tokio"] }
 async-trait = "0.1.61"
 clap = { version = "4.4", features = ["derive"] }
 libc = "0.2"
@@ -32,6 +34,7 @@ sui-http = "0.3.1"
 tonic = { version = "0.14.6", default-features = false }
 tower = { version = "0.5.3", default-features = false, features = ["util"] }
 tokio = { version = "=1.54.1", features = ["full"] }
+tokio-stream = { version = "0.1.17", features = ["sync"] }
 toml = "0.7.4"
 # Dashboard control.toml edits (monitoring-dashboard spec D5); in Cargo.lock already.
 toml_edit = "0.19.10"

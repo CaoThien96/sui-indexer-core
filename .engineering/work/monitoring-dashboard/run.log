@@ -47,3 +47,22 @@ ts	node	from	to	status	round	sha	artifact	note
 2026-12-31T12:36:31+0700	VERIFY	eng-verifier		PASS	task:0	059945cafdb203da218c128c5379929f0f748a6e	.engineering/work/monitoring-dashboard/verify-report-control.md	unit control: 0 important, 1 nit (CRLF->LF); carry shared-writer test j into unit 4 verify
 2026-12-31T12:36:31+0700	BRIEF	eng-lead	eng-release-ops	sent	-	52b1496549bf	.engineering/work/monitoring-dashboard/briefs/17-PR.md	PR
 2026-12-31T12:37:32+0700	MERGE			human	-	52b1496549bf		PR #21 (merge commit 4da24c38f273fbd1792d77831f11220037d71fa7)
+2026-12-31T12:47:35+0700	PR	eng-release-ops		PASS	-	a159505333b3ce3ba988c259a71f14a018eab1c6		PR #22 open, eng-checks run 52909913818 success; head = verified 059945c + run.log
+2026-12-31T12:48:57+0700	PR	human		MERGED	-	620a0d9b539e4b505b380f4df43a9ee74ef8761b		PR #22 merged by Thien 2026-12-31 12:48 ICT
+2026-12-31T12:48:57+0700	BRIEF	eng-lead	eng-builder	sent	task:0	52b1496549bf	.engineering/work/monitoring-dashboard/briefs/18-BUILD.md	BUILD
+2026-12-31T13:03:19+0700	BUILD	eng-builder		ISSUES	task:0	b43f368		unit server: all tests/check/scope PASS; smoke on 18790 (8790 held by unrelated 0.0.0.0 listener); 5 choices need ruling; disk 5.4 GB free
+2026-12-31T13:03:19+0700	BRIEF	eng-lead	eng-architect	sent	-	52b1496549bf	.engineering/work/monitoring-dashboard/briefs/19-SIMPLIFY.md	SIMPLIFY
+2026-12-31T13:06:57+0700	SIMPLIFY	eng-architect		PASS	-	a9b94d0096d6fc2368897f5eca9eeccbca817ae0	.engineering/work/monitoring-dashboard/simplify.md	server: 5 choices + deps accepted; 8790 stays default, unit 5 DASH_LISTEN knob; 4 simplify items + fix A (history 1441 off-by-one, b.start_ms > cutoff, test f2)
+2026-12-31T13:06:58+0700	BRIEF	eng-lead	eng-builder	sent	task:0	52b1496549bf	.engineering/work/monitoring-dashboard/briefs/20-BUILD.md	BUILD
+2026-12-31T13:11:34+0700	BUILD	eng-builder		PASS	task:0	c511fd9d38ee0e57454fba604449c0cf3a7e6168		server simplify 1-4 + fix A (f2 failing first), check PASS
+2026-12-31T13:17:17+0700	BRIEF	eng-lead	eng-verifier	sent	task:0	52b1496549bf	.engineering/work/monitoring-dashboard/briefs/21-VERIFY.md	VERIFY
+2026-12-31T13:44:00+0700	VERIFY	eng-verifier		PASS	task:0	c511fd9d38ee0e57454fba604449c0cf3a7e6168	.engineering/work/monitoring-dashboard/verify-report-server.md	unit server: 0 findings; R2 bracketing misses (tip 2/10, store_bytes 6-8/10, ranges 7/10) from snapshot code -> Architect ruling
+2026-12-31T13:44:00+0700	BRIEF	eng-lead	eng-release-ops	sent	-	52b1496549bf	.engineering/work/monitoring-dashboard/briefs/22-PR.md	PR
+2026-12-31T13:47:28+0700	SIMPLIFY	eng-architect		ISSUES	-	8759d4808787020697748f24ac12e817537234ce		R2 not met as written: method artefact; new R2 method in unit 5, spec.md:171 change needs Thien OK at PR; fixes (k) CSS .kv, (l) lag_cp<=0 label before server PR
+2026-12-31T13:47:28+0700	BRIEF	eng-lead	eng-builder	sent	task:0	52b1496549bf	.engineering/work/monitoring-dashboard/briefs/23-BUILD.md	BUILD
+2026-12-31T13:50:26+0700	CHECK	eng-builder		FAIL	server:0	c4d747652eb1		test
+2026-12-31T13:51:05+0700	ROUND			check	server:1	52b1496549bf	ref=L63	
+2026-12-31T13:51:42+0700	BUILD	eng-builder		PASS	task:0	c4d747652eb13384a3e34464775e7c8e80d3673c		(k),(l) applied; builder check FAIL = flaky throttle.rs:243 control_20_with_cap_8 (counted round 1/2); lead rerun RESULT PASS
+2026-12-31T13:51:42+0700	BRIEF	eng-lead	eng-verifier	sent	task:0	52b1496549bf	.engineering/work/monitoring-dashboard/briefs/24-VERIFY.md	VERIFY
+2026-12-31T14:01:47+0700	VERIFY	eng-verifier		PASS	task:0	c4d747652eb13384a3e34464775e7c8e80d3673c	.engineering/work/monitoring-dashboard/verify-report-server-2.md	server follow-ups k,l: 0 findings; throttle test 20/20 + 20/20
+2026-12-31T14:03:08+0700	MERGE			human	-	52b1496549bf		PR #22 (merge commit 620a0d9b539e4b505b380f4df43a9ee74ef8761b)
