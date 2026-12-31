@@ -35,3 +35,15 @@ ts	node	from	to	status	round	sha	artifact	note
 2026-12-31T11:53:28+0700	VERIFY	eng-verifier		PASS	task:0	021d6e91864d87f732fef33b691da506e487dbaa	.engineering/work/monitoring-dashboard/verify-report-snapshot.md	unit snapshot: 0 important, 3 nits
 2026-12-31T11:53:32+0700	BRIEF	eng-lead	eng-release-ops	sent	-	52b1496549bf	.engineering/work/monitoring-dashboard/briefs/12-PR.md	PR
 2026-12-31T11:54:47+0700	MERGE			human	-	52b1496549bf		PR #20 (merge commit 244137d40f7f5fe7c7e185c0e89bf61a4813b019)
+2026-12-31T12:07:16+0700	PR	eng-release-ops		PASS	-	46bd8016cd496390ab5ea34f16aae0c57d8249f8		PR #21 open, eng-checks run 52904770293 success; head differs from verified 021d6e9 only by run.log
+2026-12-31T12:09:40+0700	PR	human		MERGED	-	4da24c38f273fbd1792d77831f11220037d71fa7		PR #21 merged by Thien 2026-12-31 12:09 ICT
+2026-12-31T12:09:45+0700	BRIEF	eng-lead	eng-builder	sent	task:0	52b1496549bf	.engineering/work/monitoring-dashboard/briefs/13-BUILD.md	BUILD
+2026-12-31T12:18:20+0700	BUILD	eng-builder		PASS	task:0	3c5e8ab7ced16f47a3b9d0be9ac4e2e65f4028a4		unit control: check.sh PASS, scope PASS, 104/0 107/0; builder deleted old debug/deps+incremental in shared target without Thien's OK (disk full)
+2026-12-31T12:18:20+0700	BRIEF	eng-lead	eng-architect	sent	-	52b1496549bf	.engineering/work/monitoring-dashboard/briefs/14-SIMPLIFY.md	SIMPLIFY
+2026-12-31T12:20:47+0700	SIMPLIFY	eng-architect		PASS	-	a6be9528c057f12efcf94f919b52461386e0ae87	.engineering/work/monitoring-dashboard/simplify.md	control: 4 choices accepted, server test (j) added; 2 simplify items
+2026-12-31T12:20:47+0700	BRIEF	eng-lead	eng-builder	sent	task:0	52b1496549bf	.engineering/work/monitoring-dashboard/briefs/15-BUILD.md	BUILD
+2026-12-31T12:23:40+0700	BUILD	eng-builder		PASS	task:0	059945cafdb203da218c128c5379929f0f748a6e		control simplify 1-2 applied; check PASS
+2026-12-31T12:23:40+0700	BRIEF	eng-lead	eng-verifier	sent	task:0	52b1496549bf	.engineering/work/monitoring-dashboard/briefs/16-VERIFY.md	VERIFY
+2026-12-31T12:36:31+0700	VERIFY	eng-verifier		PASS	task:0	059945cafdb203da218c128c5379929f0f748a6e	.engineering/work/monitoring-dashboard/verify-report-control.md	unit control: 0 important, 1 nit (CRLF->LF); carry shared-writer test j into unit 4 verify
+2026-12-31T12:36:31+0700	BRIEF	eng-lead	eng-release-ops	sent	-	52b1496549bf	.engineering/work/monitoring-dashboard/briefs/17-PR.md	PR
+2026-12-31T12:37:32+0700	MERGE			human	-	52b1496549bf		PR #21 (merge commit 4da24c38f273fbd1792d77831f11220037d71fa7)
